@@ -252,6 +252,9 @@ select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
 .indic { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; color: var(--texte-2); }
 .indic b { color: var(--texte); font-weight: 600; font-variant-numeric: tabular-nums; }
 .zone-pill { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border-radius: 14px; background: var(--teinte-bleu); font-size: 14.5px; }
+.entree-creations { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px 10px 14px; border: 0; border-radius: 14px; background: var(--teinte-orange); text-align: left; color: inherit; font: inherit; font-size: 14.5px; cursor: pointer; }
+.entree-creations p { flex: 1; }
+.entree-creations:hover { background: var(--remplissage-2); }
 .zone-pill svg.ic { color: var(--bleu); }
 .zone-pill p { flex: 1; }
 .alerte { display: flex; gap: 10px; align-items: center; padding: 11px 14px; border-radius: 14px; font-size: 14.5px; background: var(--teinte-orange); }
@@ -272,10 +275,21 @@ select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
 .suggestions button:hover, .suggestions button:focus { background: var(--teinte-bleu); outline: none; }
 .suggestions small { color: var(--texte-2); font-size: 13px; }
 .outils-zone { display: flex; gap: 2px; padding: 4px; border-radius: 14px; }
-.outils-zone button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: none; font-size: 14px; font-weight: 600; color: var(--texte); }
+.outils-zone button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: none; font-size: 14px; font-weight: 600; color: var(--texte); white-space: nowrap; flex: none; }
 .outils-zone button svg.ic { width: 17px; height: 17px; }
 .outils-zone button:hover { background: var(--remplissage-2); }
 .outils-zone button[aria-pressed="true"] { background: var(--texte); color: var(--fond); }
+.bouton-couche { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 46px; padding: 0 14px; border: 0; border-radius: 14px; font-size: 14px; font-weight: 600; color: var(--texte); }
+.bouton-couche svg.ic { width: 17px; height: 17px; color: var(--orange); fill: var(--orange); }
+.bouton-couche[aria-pressed="true"] { background: var(--texte); color: var(--fond); }
+.badge-creations { padding: 2px 7px; border-radius: 10px; background: var(--orange); color: #fff; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.etincelle-legende { display: inline-flex; flex: none; }
+.etincelle-legende svg.ic { width: 16px; height: 16px; color: var(--orange); fill: var(--orange); }
+.alerte.nouvelle { background: var(--teinte-orange); }
+.rang.rang-creation { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.rang.rang-creation > i { margin-left: 3px; }
+.rang.rang-creation .droite { font-size: 13px; white-space: nowrap; }
+.couche-creations { position: absolute; left: 0; top: 0; pointer-events: none; transition: opacity var(--dur-micro) var(--ease-standard); }
 .reglage-zone { position: absolute; z-index: 900; left: 436px; top: 70px; width: min(400px, calc(100% - 448px)); padding: 14px 16px; display: grid; gap: 10px; border-radius: 18px; font-size: 15px; }
 .reglage-zone .ligne-reglage { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .plan-bas { position: absolute; z-index: 900; left: 436px; right: 64px; bottom: 14px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; pointer-events: none; }
@@ -536,7 +550,8 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   .panneau-tete { padding-top: 2px; touch-action: none; }
   .plan-haut { left: 10px; right: 10px; top: calc(10px + env(safe-area-inset-top)); flex-wrap: wrap; }
   .lieu { max-width: none; flex-basis: 100%; }
-  .outils-zone { overflow-x: auto; scrollbar-width: none; }
+  .outils-zone { overflow-x: auto; scrollbar-width: none; flex: 1 1 0; min-width: 0; max-width: max-content; }
+  .app[data-feuille="haut"] .bouton-couche { opacity: 0; pointer-events: none; }
   .reglage-zone { left: 10px; right: 10px; width: auto; top: calc(114px + env(safe-area-inset-top)); }
   .plan-bas { display: none; }
   .leaflet-bottom.leaflet-right { display: none; }
@@ -548,6 +563,8 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   .app:not([hidden]) ~ .toasts { top: calc(8px + env(safe-area-inset-top)); bottom: auto; }
 }
 @media (max-width: 520px) {
+  .bouton-couche > span:not(.badge-creations) { display: none; }
+  .bouton-couche { padding: 0 12px; }
   #onglets button svg.ic { display: none; }
   #onglets button { font-size: 13px; }
   .tableau { font-size: 13px; }
@@ -574,6 +591,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
       <p class="chapo">Organisez vos <b>campagnes de phoning</b>, puis vos <b>tournées autour des rendez-vous à venir</b>. Gonyali place chaque prospect sur la carte et vous dit quoi faire ensuite.</p>
       <div class="accueil-actions">
         <label class="btn btn-plein" for="f-import" id="depot">Importer vos fichiers Excel</label>
+        <button class="btn" id="b-creations-accueil" type="button">Explorer les créations récentes</button>
         <button class="btn" id="b-equipe-accueil" type="button">Rejoindre mon équipe</button>
         <button class="btn" id="b-reprise" type="button" hidden></button>
         <span class="aide">Ou glissez-les ici. Ils restent sur cet appareil, tant que vous ne les partagez pas avec votre équipe.</span>
@@ -635,6 +653,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
       <button type="button" data-zone="temps" aria-pressed="false"></button>
       <button type="button" data-zone="lasso" aria-pressed="false"></button>
     </div>
+    <button class="bouton-couche verre" id="b-creations" type="button" aria-pressed="false" aria-label="Créations récentes sur la carte"></button>
   </div>
   <div class="reglage-zone verre" id="reglage-zone" hidden></div>
   <div class="plan-bas">

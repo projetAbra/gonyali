@@ -141,6 +141,12 @@ function rendreProspects() {
   // La zone.
   r.appendChild(h("div", { class: "zone-pill" }, icone("cible"), h("p", null, texteZone()),
     etat.zone ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer") : null));
+  // Les créations récentes de toute la France, à ajouter aux prospects depuis la carte.
+  const ix = creations.index;
+  r.appendChild(h("button", { class: "entree-creations", type: "button", "data-k": "entree-creations",
+    onclick: async () => { if (!creations.actif) await creations.activer(true); ouvrirCreations(); } },
+    h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle")),
+    h("p", null, creations.actif && ix ? "Créations récentes sur la carte, " + pluriel(ix.nouvelles, "nouvelle", "nouvelles") + " depuis le " + dateTexte(ix.depuis) : "Les créations récentes de toute la France")));
   // Les filtres rapides, et le reste derrière « Filtres ».
   const n = nbFiltresActifs();
   const proches = tranchesDuFichier().filter((x) => (rangTemps(x) ?? 999) < 30);
@@ -160,7 +166,7 @@ function rendreProspects() {
     h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter")));
   // La liste.
   if (!sel.length) {
-    r.appendChild(h("p", { class: "aide" }, total ? "Aucun prospect ne passe les filtres. Élargissez la zone ou retirez un filtre." : "Importez un export Excel de prospects pour commencer."));
+    r.appendChild(h("p", { class: "aide" }, total ? "Aucun prospect ne passe les filtres. Élargissez la zone ou retirez un filtre." : "Importez un export Excel de prospects, ou ajoutez des créations récentes depuis la carte."));
     return;
   }
   const tri = h("select", { class: "saisie", "aria-label": "Trier la liste", style: { width: "auto", minHeight: "34px", padding: "4px 34px 4px 12px", fontSize: "14px" },

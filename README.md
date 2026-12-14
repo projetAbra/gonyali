@@ -8,6 +8,21 @@ Gonyali organise la prospection d'une équipe commerciale à partir de n'importe
 - **Phoning** : des campagnes tirées de la sélection, réparties entre les appelants (par zone, à part égale ou en file partagée), un script d'appel personnalisé et des questions de qualification, le mode appel un prospect à la fois, les rappels à la date et à l'heure prévues, l'annulation d'une issue notée par erreur, l'objectif d'appels du jour, les heures où l'on joint le mieux.
 - **Agenda** : les rendez-vous à venir de chaque commercial, au jour ou à la semaine, la route de la journée et ses temps de trajet, les créneaux libres, les prospects à voir en passant, une tournée de prospection pour un jour vide, Google Maps, Waze ou Plans pour y aller. Les rendez-vous pris au phoning se copient pour le CRM ; l'agenda Outlook de chaque commercial (fichier .ics ou lien publié) arrive dans Gonyali et reconnaît ceux déjà saisis. La veille, la confirmation au client part par SMS ou par mail ; après le rendez-vous, son résultat (vendu, devis, à relancer) et les relances.
 - **Pilotage** : appels, joints, rendez-vous pris et faits, ventes et chiffre, le classement des appelants, les résultats des commerciaux, sur la journée, 7 ou 30 jours, et l'export Excel pour le point d'équipe.
+- **Créations récentes** : toutes les entreprises actives de France créées depuis moins de deux ans, sur la carte, remises à jour tous les quinze jours. Les nouvelles de la dernière mise à jour portent une étincelle. Une entreprise, celles de l'écran ou celles d'une zone tracée s'ajoutent aux prospects.
+
+## Les créations récentes
+
+Les données viennent de la base Sirene de l'Insee (Licence Ouverte 2.0) : le stock mensuel des unités légales et des établissements, et la géolocalisation des établissements. Sont gardés les établissements actifs et diffusibles des entreprises actives créées depuis moins de deux ans ; les entreprises qui ont exercé leur droit d'opposition (diffusion partielle) n'y sont pas. Les profils qui n'achètent presque jamais d'abonnement (SCI, holdings, associations, production d'électricité, coursiers et vente à domicile, sauf s'ils emploient) sont marqués et masqués par défaut, et une adresse partagée par au moins dix jeunes entreprises est marquée comme domiciliation.
+
+`outils/creations/construire.py` fait le travail, et `.github/workflows/creations.yml` le lance le 2 et le 16 de chaque mois :
+
+- le 2, le stock du mois est paru : passage complet. Une adresse sans position de l'Insee est géocodée par la Géoplateforme de l'IGN, sinon placée au centre de sa commune ;
+- le 16, les créations, fermetures et changements des quinze derniers jours viennent de l'API Sirene, si le secret `INSEE_CLE` du dépôt contient une clé de l'API Sirene (compte gratuit sur portail-api.insee.fr). Sans clé, la mise à jour suivante attend le stock du mois ;
+- une entreprise est « nouvelle » quand elle est arrivée depuis l'édition précédente ;
+- l'édition est découpée en tuiles (au plus 3 000 entreprises chacune) et rangée dans la branche `donnees`, remplacée à chaque fois, sans historique ;
+- le site est publié par GitHub Actions avec ses données, sous `donnees/creations/`. Réglage nécessaire une fois : Settings, Pages, Source, « GitHub Actions ».
+
+Depuis la bascule de janvier 2027 vers la NAF 2025, les codes d'activité sont ramenés au code NAF 2008 le plus fréquent, d'après la table que la chaîne tire des fichiers qui portaient les deux codes : les libellés et les profils écartés restent justes.
 
 ## L'espace d'équipe
 
@@ -47,12 +62,15 @@ python3 tests/parcours.py /tmp/gonyali-captures
 python3 tests/equipe.py
 python3 tests/complements.py
 TZ=Europe/Paris node tests/agenda.mjs
+python3 tests/creations_chaine.py
+python3 tests/creations_carte.py
 ```
 
-Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct) ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions).
+Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct) ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
 
 ## Services et licences
 
 - Fonds de carte, géocodage, temps de route et itinéraires : IGN, Géoplateforme (services ouverts, sans clé).
 - Espace d'équipe : Supabase (base Postgres, authentification, temps réel, fonction serveur).
+- Créations récentes : Insee, base Sirene des entreprises et de leurs établissements, et géolocalisation des établissements (Licence Ouverte 2.0) ; géocodage des adresses restantes par la Géoplateforme de l'IGN.
 - Leaflet 1.9.4 (BSD-2), GSAP 3.15.1 avec CustomEase, DrawSVGPlugin et SplitText (licence standard gratuite de GSAP), passerelle shotcraft (Apache-2.0), police Inter (SIL Open Font License 1.1). Le détail est dans `LICENCES.md`.

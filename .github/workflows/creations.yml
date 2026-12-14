@@ -1,0 +1,146 @@
+# Créations récentes : la carte des entreprises de France créées depuis moins de deux ans, remise à jour le 2 et le 16
+# de chaque mois, puis publication du site avec ses données.
+#
+# Le 2 : nouveau stock mensuel de l'Insee, passage complet. Le 16 : les créations des quinze derniers jours par l'API Sirene,
+# si le secret INSEE_CLE est posé (sans lui, rien de neuf entre deux stocks).
+# Les données vivent dans la branche « donnees », remplacée à chaque édition (une seule version, pas d'historique).
+# Chaque envoi sur main republie le site avec les dernières données, une fois GitHub Pages réglé sur « GitHub Actions ».
+
+name: Créations récentes
+
+on:
+  schedule:
+    - cron: "23 4 2,16 * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto, complet ou quinzaine"
+        required: false
+        default: "auto"
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: creations-recentes
+  cancel-in-progress: false
+
+jobs:
+  decider:
+    runs-on: ubuntu-latest
+    outputs:
+      donnees: ${{ steps.d.outputs.donnees }}
+      mode: ${{ steps.d.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: d
+        env:
+          EVENEMENT: ${{ github.event_name }}
+          AVANT: ${{ github.event.before }}
+          MODE_DEMANDE: ${{ github.event.inputs.mode }}
+        run: |
+          if ! git ls-remote --exit-code --heads origin donnees >/dev/null; then
+            echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=complet" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$EVENEMENT" = "schedule" ]; then echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=auto" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENEMENT" = "workflow_dispatch" ]; then echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=${MODE_DEMANDE:-auto}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -n "$AVANT" ] && [ "$AVANT" != "0000000000000000000000000000000000000000" ] \
+             && git diff --name-only "$AVANT" HEAD | grep -qE '^(outils/creations/|\.github/workflows/creations\.yml)'; then
+            echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=complet" >> "$GITHUB_OUTPUT"
+          else
+            echo "donnees=non" >> "$GITHUB_OUTPUT"; echo "mode=" >> "$GITHUB_OUTPUT"
+          fi
+
+  donnees:
+    needs: decider
+    if: needs.decider.outputs.donnees == 'oui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Outils
+        run: pip install duckdb==2.0.1 pyproj==3.8.0 requests==2.32.5
+      - name: Édition précédente
+        run: |
+          mkdir -p "$RUNNER_TEMP/precedent"
+          if git ls-remote --exit-code --heads origin donnees >/dev/null; then
+            git fetch --depth 1 origin donnees
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/precedent"
+          fi
+      - name: Construire l'édition
+        env:
+          INSEE_CLE: ${{ secrets.INSEE_CLE }}
+        run: |
+          python outils/creations/construire.py --precedent "$RUNNER_TEMP/precedent" --sortie "$RUNNER_TEMP/sortie" \
+            --mode "${{ needs.decider.outputs.mode }}" --travail "$RUNNER_TEMP/sirene"
+      - name: Remplacer la branche donnees
+        env:
+          DEPOT: ${{ github.repository }}
+          JETON: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/sortie"
+          if [ -e .rien ]; then echo "Rien de neuf : la branche donnees ne change pas."; exit 0; fi
+          git init -q -b donnees
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Créations récentes, édition du $(python3 -c 'import json; print(json.load(open("site/index.json"))["edition"])')"
+          git push -q -f "https://x-access-token:${JETON}@github.com/${DEPOT}.git" donnees
+          echo "### Créations récentes" >> "$GITHUB_STEP_SUMMARY"
+          python3 -c 'import json; i = json.load(open("site/index.json")); print("Édition du %s (stock du %s, passage %s) : %d entreprises, dont %d nouvelles depuis le %s ; %d tuiles ; %d sans position." % (i["edition"], i["stock"], i["passage"], i["total"], i["nouvelles"], i["depuis"], len(i["tuiles"]), i["sansPosition"]))' >> "$GITHUB_STEP_SUMMARY"
+      - name: Garder la programmation active
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/creations.yml/enable" || true
+
+  publier:
+    needs: [decider, donnees]
+    if: always() && needs.decider.result == 'success' && (needs.donnees.result == 'success' || needs.donnees.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          t=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || echo "inconnu")
+          echo "type=$t" >> "$GITHUB_OUTPUT"
+          if [ "$t" != "workflow" ]; then
+            echo "::notice::GitHub Pages publie encore depuis une branche ($t) : les données ne sont pas publiées. Réglage : Settings, Pages, Source, GitHub Actions."
+            echo "GitHub Pages publie encore depuis une branche : réglez Settings, Pages, Source sur « GitHub Actions » pour publier les données." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.pages.outputs.type == 'workflow'
+        with:
+          ref: main
+      - name: Assembler le site
+        if: steps.pages.outputs.type == 'workflow'
+        run: |
+          mkdir -p _site
+          git archive HEAD | tar -x -C _site
+          rm -rf _site/.github
+          if git ls-remote --exit-code --heads origin donnees >/dev/null; then
+            git fetch --depth 1 origin donnees
+            mkdir -p _site/donnees/creations "$RUNNER_TEMP/d"
+            git archive FETCH_HEAD site | tar -x -C "$RUNNER_TEMP/d"
+            cp -r "$RUNNER_TEMP/d/site/." _site/donnees/creations/
+          fi
+          du -sh _site
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.pages.outputs.type == 'workflow'
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v5
+        if: steps.pages.outputs.type == 'workflow'

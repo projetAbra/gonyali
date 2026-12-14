@@ -214,6 +214,7 @@ function ouvrirApp(vague) {
   if (!appPrete) {
     app.hidden = false;
     carte.init();
+    creations.pret = creations.preparer();
     preparerOnglets();
     preparerRechercheLieu();
     feuille.preparer();
@@ -561,6 +562,12 @@ async function demarrer() {
   enregistrerApplication();
   const invitation = codeInvitationDeLAdresse();
   $("#b-equipe-accueil").addEventListener("click", () => ouvrirEspace(partage.espace ? "" : "rejoindre"));
+  $("#b-creations-accueil").addEventListener("click", async () => {
+    ouvrirApp(false);
+    await creations.pret;
+    if (!creations.actif) await creations.activer(true);
+    ouvrirCreations();
+  });
   $("#f-import").addEventListener("change", (e) => { const f = Array.from(e.target.files || []); e.target.value = ""; importer(f); });
   $("#b-exemple").addEventListener("click", lancerExemple);
   $("#b-menu").replaceChildren(icone("menu"));
@@ -583,11 +590,15 @@ async function demarrer() {
     if (e.key === "Escape" && carte.outil) carte.choisirOutil("");
   });
   const deja = await chargerTout();
+  const couche = (await stock.lire("creations")) || {};
   if (deja) {
     ouvrirApp(false);
     // Connecté à un espace, on laisse d'abord arriver les positions trouvées par les autres.
     if (partageActif()) setTimeout(placerManquants, 45000); else placerManquants();
     placerRdvs();
+  } else if (couche.actif) {
+    // Rien d'importé, mais la carte des créations était ouverte : on y revient directement.
+    ouvrirApp(false);
   } else {
     $("#accueil").hidden = false;
     requestAnimationFrame(accueilScene);

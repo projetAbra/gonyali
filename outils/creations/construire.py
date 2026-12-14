@@ -110,14 +110,13 @@ def departement(insee):
 
 
 def jour(d):
-    """Date ou texte vers AAAA-MM-JJ, ou chaîne vide."""
+    """Date ou texte vers AAAA-MM-JJ, ou chaîne vide. Le répertoire a quelques dates impossibles (l'an 26, l'an 3016) : écartées."""
     if d is None:
         return ""
     if isinstance(d, (dt.date, dt.datetime)):
-        return d.strftime("%Y-%m-%d")
-    s = str(d)
-    m = re.match(r"(\d{4})-?(\d{2})-?(\d{2})", s)
-    return "%s-%s-%s" % m.groups() if m else ""
+        return "%04d-%02d-%02d" % (d.year, d.month, d.day) if 1900 <= d.year <= 2100 else ""
+    m = re.match(r"(\d{4})-?(\d{2})-?(\d{2})", str(d))
+    return "%s-%s-%s" % m.groups() if m and 1900 <= int(m.group(1)) <= 2100 else ""
 
 
 def compact(iso):
@@ -226,7 +225,7 @@ def lire_stock(con, f_ul, f_et, f_geo, periode):
         CAST(%s AS VARCHAR) AS tranche_et, CAST(%s AS VARCHAR) AS employeur_et,
         CAST(%s AS VARCHAR) AS num, CAST(%s AS VARCHAR) AS rep, CAST(%s AS VARCHAR) AS type_voie, CAST(%s AS VARCHAR) AS voie,
         CAST(%s AS VARCHAR) AS cp, CAST(%s AS VARCHAR) AS commune, CAST(%s AS VARCHAR) AS insee,
-        TRY_CAST(%s AS DOUBLE) AS lx, TRY_CAST(%s AS DOUBLE) AS ly
+        TRY_CAST(%s AS DOUBLE) AS lx, TRY_CAST(%s AS DOUBLE) AS ly, CAST(%s AS VARCHAR) AS pays
       FROM read_parquet(?)
       WHERE CAST(%s AS VARCHAR) = 'A' AND CAST(%s AS VARCHAR) = 'O' AND lpad(CAST(%s AS VARCHAR), 9, '0') IN (SELECT siren FROM ul)""" % (
         col(ce, "siret"), col(ce, "siren"), col(ce, "dateCreationEtablissement"),
@@ -239,6 +238,7 @@ def lire_stock(con, f_ul, f_et, f_geo, periode):
         col(ce, "libelleVoieEtablissement"), col(ce, "codePostalEtablissement"), col(ce, "libelleCommuneEtablissement"),
         col(ce, "codeCommuneEtablissement"),
         col(ce, "coordonneeLambertAbscisseEtablissement"), col(ce, "coordonneeLambertOrdonneeEtablissement"),
+        col(ce, "codePaysEtrangerEtablissement"),
         col(ce, "etatAdministratifEtablissement"), col(ce, "statutDiffusionEtablissement"), col(ce, "siren")), [f_et])
     dire("Établissements retenus :", con.execute("SELECT count(*) FROM et").fetchone()[0])
 
@@ -292,7 +292,7 @@ def lire_stock(con, f_ul, f_et, f_geo, periode):
           ul.denomination, ul.nom, ul.nom_usage, ul.prenom_usuel, ul.prenom1, ul.denom_usuelle, et.enseigne1, et.denom_et,
           coalesce(et.naf_et, ul.naf_ul), coalesce(et.naf25_et, ul.naf25_ul), coalesce(et.tranche_et, ul.tranche_ul),
           coalesce(et.employeur_et = 'O' OR ul.employeur_ul = 'O', false), et.num, et.rep, et.type_voie, et.voie, et.cp, et.commune, et.insee,
-          NULL, NULL, et.lx, et.ly
+          NULL, NULL, et.lx, et.ly, et.pays
         FROM et JOIN ul USING (siren)""").fetchall()
     return rows, table25, centres, pos
 
@@ -324,7 +324,7 @@ def projeter(xye):
 def depuis_stock(r, naf08, table25):
     """Une ligne de la jointure vers un enregistrement de la carte."""
     (siret, siren, creation, creation_et, siege, nature, denomination, nom, nom_usage, prenom_usuel, prenom1, denom_usuelle,
-     enseigne1, denom_et, naf, naf25, tranche, employeur, num, rep, type_voie, voie, cp, commune, insee, lat, lon, lx, ly) = r
+     enseigne1, denom_et, naf, naf25, tranche, employeur, num, rep, type_voie, voie, cp, commune, insee, lat, lon, lx, ly, pays) = r
     if denomination and denomination != "[ND]":
         nom_aff = denomination
     else:
@@ -337,7 +337,7 @@ def depuis_stock(r, naf08, table25):
         "naf": code_naf(naf, naf25, naf08, table25), "creation": jour(creation), "creation_et": jour(creation_et),
         "siege": bool(siege), "nature": str(nature or ""), "tranche": str(tranche or ""), "employeur": bool(employeur),
         "adresse": champ(adresse), "cp": str(cp or ""), "commune": propre(commune), "insee": str(insee or ""),
-        "lat": lat, "lon": lon, "lx": lx, "ly": ly, "commune_seule": False,
+        "lat": lat, "lon": lon, "lx": lx, "ly": ly, "commune_seule": False, "pays": str(pays or ""),
     }
 
 
@@ -439,7 +439,7 @@ def depuis_api(e, naf08, table25):
          a.get("numeroVoieEtablissement"), a.get("indiceRepetitionEtablissement"), a.get("typeVoieEtablissement"),
          a.get("libelleVoieEtablissement"), a.get("codePostalEtablissement"), a.get("libelleCommuneEtablissement"),
          a.get("codeCommuneEtablissement"), None, None,
-         a.get("coordonneeLambertAbscisseEtablissement"), a.get("coordonneeLambertOrdonneeEtablissement"))
+         a.get("coordonneeLambertAbscisseEtablissement"), a.get("coordonneeLambertOrdonneeEtablissement"), a.get("codePaysEtrangerEtablissement"))
     x = depuis_stock(r, naf08, table25)
     x["actif"] = actif
     return x
@@ -803,6 +803,13 @@ def principal():
                 x["lat"], x["lon"], x["commune_seule"] = c[0], c[1], True
     perdues = sum(1 for x in lignes if x["lat"] is None)
     dire("Placées au centre de leur commune :", sum(1 for x in lignes if x["commune_seule"]), "; sans position du tout :", perdues)
+    if perdues:
+        sp = [x for x in lignes if x["lat"] is None]
+        dire("  dont sans code commune :", sum(1 for x in sp if not x["insee"]), "; à l'étranger :", sum(1 for x in sp if x.get("pays")),
+             "; sans adresse :", sum(1 for x in sp if not x["adresse"]),
+             "; entrepreneurs individuels :", sum(1 for x in sp if x["nature"][:1] == "1"), "; sièges :", sum(1 for x in sp if x["siege"]))
+        for x in sp[:6]:
+            dire("  exemple", x["siret"], "|", x["nature"], "|", x["adresse"], "|", x["cp"], x["commune"], "|", x["insee"] or "sans code commune")
 
     assembler(lignes, prec, edition, stock)
     meta = {"edition": edition, "stock": meta_stock, "depuis": depuis, "periode": periode, "jusqua": jusqua,

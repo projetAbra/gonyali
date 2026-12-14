@@ -142,5 +142,8 @@ jobs:
         if: steps.pages.outputs.type == 'workflow'
         with:
           path: _site
+      - name: Laisser l'archive se poser
+        if: steps.pages.outputs.type == 'workflow'
+        run: sleep 20
       - uses: actions/deploy-pages@v5
         if: steps.pages.outputs.type == 'workflow'

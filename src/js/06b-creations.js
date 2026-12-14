@@ -295,10 +295,22 @@ const CoucheCreations = L.Layer.extend({
     }
     ctx.font = "600 12.5px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    groupes.sort((a, b) => a.n - b.n).forEach((g) => {
-      const p = m.latLngToContainerPoint([g.lat, g.lon]);
+    const rayonDe = (n) => Math.max(15, Math.min(34, 11 + 6.7 * Math.log10(n + 1), ctx.measureText(court(n)).width / 2 + 9));
+    // Deux bulles qui se chevauchent n'en font qu'une, la plus grosse d'abord : la carte reste lisible de loin.
+    const placees = [];
+    groupes.sort((a, b) => b.n - a.n).forEach((g) => {
+      const p = m.latLngToContainerPoint([g.lat, g.lon]), r = rayonDe(g.n);
+      const voisine = placees.find((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < ((q.r + r) * .92) ** 2);
+      if (!voisine) { placees.push({ x: p.x, y: p.y, r, n: g.n, nv: g.nv, lat: g.lat, lon: g.lon, boite: g.boite ? L.latLngBounds(g.boite) : null }); return; }
+      voisine.n += g.n; voisine.nv += g.nv; voisine.r = rayonDe(voisine.n);
+      if (voisine.boite && g.boite) voisine.boite.extend(L.latLngBounds(g.boite));
+      else if (voisine.boite) voisine.boite.extend([g.lat, g.lon]);
+      voisine.fusion = true;
+    });
+    placees.sort((a, b) => a.n - b.n).forEach((g) => {
+      const p = { x: g.x, y: g.y };
       if (p.x < -60 || p.y < -60 || p.x > taille.x + 60 || p.y > taille.y + 60) return;
-      const t = court(g.n), r = Math.max(15, Math.min(34, 11 + 4.2 * Math.log10(g.n + 1) * 1.6, ctx.measureText(t).width / 2 + 9));
+      const t = court(g.n), r = g.r;
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
       ctx.fillStyle = coul.plein; ctx.globalAlpha = .94; ctx.fill(); ctx.globalAlpha = 1;
       ctx.lineWidth = 2; ctx.strokeStyle = coul.violet; ctx.stroke();
@@ -310,7 +322,7 @@ const CoucheCreations = L.Layer.extend({
         etincelle(ctx, x + 6, y, 5.5, coul.plein, null);
         ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(tv, x + 13, y + .5); ctx.textAlign = "center";
       }
-      creations.bulles.push({ x: p.x, y: p.y, r, centre: [g.lat, g.lon], boite: g.boite || null });
+      creations.bulles.push({ x: p.x, y: p.y, r, centre: [g.lat, g.lon], boite: g.boite || null, fusion: !!g.fusion });
     });
   },
   points(ctx, m, taille, coul) {
@@ -441,7 +453,10 @@ function construireCreations(el) {
   const cible = c.cible();
   let texte, liste = [];
   if (!c.actif) texte = "Activez l'affichage pour voir les créations sur la carte.";
-  else if (c.mode === "deps") texte = "Environ " + pluriel(ix.total, "entreprise") + " en France. Touchez un département pour vous en approcher.";
+  else if (c.mode === "deps") {
+    const n = c.deps.reduce((t, d) => t + c.combien(d), 0);
+    texte = pluriel(n, "entreprise") + " en France avec ces réglages" + (n !== ix.total ? ", " + fmt.format(ix.total) + " en tout" : "") + ". Touchez une bulle pour vous en approcher.";
+  }
   else if (c.mode === "bulles") texte = "Environ " + pluriel(c.estimation, "entreprise") + " dans cette vue" + (f.section || f.salaries ? " (avant le filtre du secteur et des salariés)" : "") + ". Zoomez pour les voir une à une.";
   else {
     liste = c.pointsDe(c.feuillesDans(carte.map.getBounds()).map((t) => t.cle)).filter((x) => c.passe(x) && cible.dedans(x));

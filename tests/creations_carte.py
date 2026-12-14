@@ -91,7 +91,7 @@ def essai(page, url, mobile, site):
     page.get_by_role("button", name="Explorer les créations récentes").click()
     sv = page.locator("#sous-vue")
     expect(sv.get_by_role("heading", name="Créations récentes")).to_be_visible()
-    expect(sv).to_contain_text(re.compile(r"Environ \d[\d\s ]* entreprises en France"), timeout=10000)
+    expect(sv).to_contain_text(re.compile(r"\d[\d\s\u202f]* entreprises en France avec ces réglages"), timeout=10000)
     expect(page.locator("#b-creations")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#b-creations .badge-creations")).to_have_text("+40")
     page.wait_for_timeout(600)

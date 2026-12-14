@@ -2704,12 +2704,13 @@ async function tourIgn(ecartMs) {
   if (t > maintenant) await new Promise((ok) => setTimeout(ok, t - maintenant));
 }
 
-// Des lieux pour une adresse, une ville ou un code postal. Filtres possibles : type (municipality, housenumber…), postcode.
+// Des lieux pour une adresse, une ville ou un code postal. Filtres possibles : type (municipality, housenumber…), postcode,
+// et complet (une adresse entière, pas une saisie en cours : l'IGN ne complète alors pas les mots).
 async function chercherLieux(q, limite, filtres) {
   const f = filtres || {};
   await tourIgn(40);
   const j = await lireJson(IGN + "/geocodage/search?q=" + encodeURIComponent(q) + "&limit=" + (limite || 5)
-    + (f.type ? "&type=" + f.type : "") + (f.postcode ? "&postcode=" + f.postcode : ""), 10000);
+    + (f.type ? "&type=" + f.type : "") + (f.postcode ? "&postcode=" + f.postcode : "") + (f.complet ? "&autocomplete=0" : ""), 10000);
   return (j.features || []).map((x) => {
     const p = x.properties || {}, c = (x.geometry || {}).coordinates || [];
     return { label: p.label || p.name || q, lat: c[1], lon: c[0], cp: p.postcode || "", ville: p.city || "", insee: p.citycode || "", type: p.type || "", score: p.score || 0, contexte: p.context || "" };
@@ -2720,8 +2721,8 @@ async function chercherLieux(q, limite, filtres) {
 async function geocoderCommune(cp, ville) {
   const q = [ville, cp].filter(Boolean).join(" ");
   if (!q) return null;
-  let r = await chercherLieux(q, 1, { type: "municipality", postcode: cp && /^\d{5}$/.test(cp) ? cp : "" });
-  if (!r.length && cp) r = await chercherLieux(q, 1, { type: "municipality" });
+  let r = await chercherLieux(q, 1, { type: "municipality", postcode: cp && /^\d{5}$/.test(cp) ? cp : "", complet: true });
+  if (!r.length && cp) r = await chercherLieux(q, 1, { type: "municipality", complet: true });
   const f = r[0];
   if (f && (!cp || f.cp === cp || normaliser(f.ville) === normaliser(ville))) return { lat: f.lat, lon: f.lon, insee: f.insee, geo: "commune" };
   return null;
@@ -2731,7 +2732,7 @@ async function geocoderAdresse(p) {
   const n = normaliser(p.adresse);
   const adr = [p.adresse, p.cp && !n.includes(p.cp) ? p.cp : "", p.ville && !n.includes(normaliser(p.ville)) ? p.ville : ""].filter(Boolean).join(" ");
   if (!p.adresse || adr.length < 6) return null;
-  const r = await chercherLieux(adr, 1, { postcode: p.cp && /^\d{5}$/.test(p.cp) ? p.cp : "" });
+  const r = await chercherLieux(adr, 1, { postcode: p.cp && /^\d{5}$/.test(p.cp) ? p.cp : "", complet: true });
   const f = r[0];
   if (f && f.score >= 0.45 && f.type !== "municipality" && (!p.cp || f.cp === p.cp || (p.insee && f.insee === p.insee))) return { lat: f.lat, lon: f.lon, insee: f.insee, geo: "adresse" };
   return null;

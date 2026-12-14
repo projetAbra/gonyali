@@ -1,0 +1,12 @@
+# Licences des composants intégrés
+
+`index.html` contient, recopiés tels quels avec leurs mentions d'origine :
+
+| Composant | Version | Licence | Source |
+|---|---|---|---|
+| Leaflet | 1.9.4 | BSD-2-Clause, © 2010-2023 Vladimir Agafonkin, © 2010-2011 CloudMade | https://leafletjs.com |
+| GSAP, CustomEase, DrawSVGPlugin, SplitText | 3.15.1 | Licence standard gratuite de GSAP | https://gsap.com/standard-license |
+| Passerelle shotcraft vers GSAP | | Apache-2.0 (briques reprises de video-shotcraft) | `src/vendor/shotcraft-gsap.js` |
+| Inter (police variable, latin) | 4 (via @fontsource-variable/inter 5.3.2) | SIL Open Font License 1.1, © 2016 The Inter Project Authors | `src/vendor/inter-OFL.txt` |
+
+Les fonds de carte et les calculs (géocodage, isochrones, itinéraires) viennent des services ouverts de l'IGN (Géoplateforme) ; l'attribution « IGN, Plan IGN » est affichée sur la carte.

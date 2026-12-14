@@ -1,0 +1,4 @@
+outils/code-app.js
+node_modules/
+__pycache__/
+*.pyc

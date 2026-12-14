@@ -1,0 +1,272 @@
+/* Gonyali by Serhat. Pensé et conçu par Serhat ERKUL.
+   Les outils de base : construction du DOM, typographie française, dates et heures, stockage local, messages, dialogues. */
+"use strict";
+
+const NOM_OUTIL = "Gonyali by Serhat";
+const SIGNATURE = "Pensé et conçu par Serhat ERKUL";
+const NS_SVG = "http://www.w3.org/2000/svg";
+const fmt = new Intl.NumberFormat("fr-FR");
+const fmt1 = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+const fmtPct = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 0 });
+const fmtDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+const fmtMois = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" });
+const fmtJour = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+const fmtJourCourt = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
+const REDUIT = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+// La typographie française à l'affichage : espace insécable avant : ; ! ? et à l'intérieur des guillemets, apostrophe courbe.
+const NBSP = String.fromCharCode(160);
+function fr(t) {
+  return String(t).replace(/'/g, "\u2019").replace(/ ([:;!?\u00bb])/g, NBSP + "$1").replace(/\u00ab /g, "\u00ab" + NBSP);
+}
+
+// h("div", { class, style, onclick, … }, enfants…) : les textes passent par fr().
+function h(tag, attrs, ...enfants) {
+  const svg = tag.startsWith("svg:");
+  const el = svg ? document.createElementNS(NS_SVG, tag.slice(4)) : document.createElement(tag);
+  if (attrs) {
+    for (const k in attrs) {
+      const v = attrs[k];
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") { if (svg) el.setAttribute("class", v); else el.className = v; }
+      else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+      else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+      else if (k === "value") el.value = v;
+      else if (k === "checked") el.checked = !!v;
+      else if (k === "texte") el.textContent = v;
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+  }
+  return ajouter(el, enfants);
+}
+function ajouter(el, enfants) {
+  for (const c of [enfants].flat(Infinity)) {
+    if (c === null || c === undefined || c === false || c === "") continue;
+    el.appendChild(c instanceof Node ? c : document.createTextNode(fr(c)));
+  }
+  return el;
+}
+function vider(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+
+// Les icônes, tracées à la main (24 × 24, trait).
+const ICONES = {
+  importer: "M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3",
+  exporter: "M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3",
+  menu: "M5 12h.01M12 12h.01M19 12h.01",
+  filtre: "M4 6h16M7 12h10M10 18h4",
+  liste: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  route: "M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM8 18h6.5a3.5 3.5 0 0 0 0-7h-5a3.5 3.5 0 0 1 0-7H16",
+  groupe: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm8.5 1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM2.5 19a5.5 5.5 0 0 1 11 0M14 19a4.5 4.5 0 0 1 7.5-3.4",
+  personne: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8.5a7 7 0 0 1 14 0",
+  rayon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-9h9",
+  temps: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2",
+  lasso: "M7 17c-2.5-1.5-4-3.6-4-6 0-4.4 4-8 9-8s9 3.6 9 8-4 8-9 8c-1.4 0-2.7-.3-3.9-.8M7 17l-1.5 3.5M7 17a2 2 0 1 1 2 1",
+  croix: "M6 6l12 12M18 6 6 18",
+  fleche: "M15 18 9 12l6-6",
+  chevron: "m9 6 6 6-6 6",
+  telephone: "M5 4h3l2 5-2.5 1.5a11 11 0 0 0 5 5L14 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2",
+  mail: "M4 6h16v12H4zM4 7l8 6 8-6",
+  site: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z",
+  fiche: "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5",
+  cible: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-5a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0-3.5h.01",
+  plus: "M12 5v14M5 12h14",
+  position: "M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21Zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+  poubelle: "M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  horloge: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2",
+  carte: "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Zm0 0v14m6-12v14",
+  etoile: "m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z",
+  recherche: "M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm5-1.5 4 4",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-10v6m0-9.5h.01",
+  coche: "m5 12.5 4.5 4.5L19 7.5",
+  calendrier: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4",
+  voiture: "M5 16h14M6.2 16l1.4-5a2 2 0 0 1 1.9-1.5h5a2 2 0 0 1 1.9 1.5l1.4 5M6 16v3m12-3v3M8.5 13.2h.01M15.5 13.2h.01",
+  eclair: "M13 3 5 14h6l-1 7 8-11h-6z",
+  reglages: "M4 7h10m4 0h2M4 17h4m4 0h8M14 5v4m-6 6v4"
+};
+function icone(nom) {
+  const s = h("svg:svg", { class: "ic", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  s.appendChild(h("svg:path", { d: ICONES[nom] || ICONES.info }));
+  return s;
+}
+
+// Le logo : le jeton vu de face, un G ouvert comme une route qui arrive à son point.
+function logoSvg() {
+  const s = h("svg:svg", { viewBox: "0 0 32 32", "aria-hidden": "true" });
+  s.appendChild(h("svg:circle", { cx: 16, cy: 16, r: 15, fill: "currentColor" }));
+  s.appendChild(h("svg:path", { d: "M21.4 11.3a7 7 0 1 0 1.6 4.7h-6.2", fill: "none", stroke: "var(--fond)", "stroke-width": 2.6, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  s.appendChild(h("svg:circle", { cx: 22.4, cy: 9.2, r: 2.1, fill: "var(--fond)" }));
+  return s;
+}
+
+function pluriel(n, mot, mots) { return fmt.format(n) + " " + (n > 1 ? (mots || mot + "s") : mot); }
+function normaliser(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim(); }
+function chiffres(t) { return String(t === null || t === undefined ? "" : t).replace(/\D/g, ""); }
+function majuscule(t) { t = String(t || ""); return t.charAt(0).toUpperCase() + t.slice(1); }
+function enListe(l) { l = l.filter(Boolean); return l.length < 2 ? (l[0] || "") : l.slice(0, -1).join(", ") + " et " + l[l.length - 1]; }
+function nouvelId(prefixe) { return prefixe + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
+
+// Les dates : une date seule (AAAA-MM-JJ) est un jour local, jamais une heure UTC.
+function dateLocale(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+function isoLocal(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function aujourdhui() { return isoLocal(new Date()); }
+function ajouterJours(iso, n) { const d = dateLocale(iso) || new Date(); d.setDate(d.getDate() + n); return isoLocal(d); }
+function jourSemaine(iso) { const d = dateLocale(iso); return d ? d.getDay() : -1; }
+function dateTexte(iso) { const d = dateLocale(iso); return d ? fmtDate.format(d) : ""; }
+function jourTexte(iso) { const d = dateLocale(iso); return d ? fmtJour.format(d) : ""; }
+function moisTexte(iso) { const d = dateLocale(iso); return d ? fmtMois.format(d) : ""; }
+function moisDepuis(iso) {
+  const d = dateLocale(iso);
+  if (!d) return null;
+  const n = new Date();
+  return (n.getFullYear() - d.getFullYear()) * 12 + (n.getMonth() - d.getMonth()) - (n.getDate() < d.getDate() ? 1 : 0);
+}
+// Les heures : « 09:30 » dans les données, des minutes pour les calculs, « 9 h 30 » à l'écran.
+function minutesDe(hhmm) { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+function hhmm(minutes) { const m = Math.max(0, Math.round(minutes)); return String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
+function heureTexte(minutes) {
+  const m = Math.round(minutes), hh = Math.floor(m / 60) % 24, mm = m % 60;
+  return hh + " h" + (mm ? " " + String(mm).padStart(2, "0") : "");
+}
+function dureeTexte(minutes) {
+  const m = Math.round(minutes);
+  if (m < 60) return m + " min";
+  return Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0");
+}
+function maintenantMinutes() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+
+// Le stockage sur l'appareil (IndexedDB), avec une mémoire de secours si le navigateur le refuse.
+const stock = (() => {
+  let base = null;
+  const memoire = new Map();
+  function ouvrir() {
+    if (base) return base;
+    base = new Promise((ok) => {
+      try {
+        const r = indexedDB.open("gonyali", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("kv");
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => ok(null);
+        r.onblocked = () => ok(null);
+      } catch (e) { ok(null); }
+    });
+    return base;
+  }
+  async function lire(cle) {
+    const db = await ouvrir();
+    if (!db) return memoire.get(cle);
+    return new Promise((ok) => {
+      try {
+        const q = db.transaction("kv").objectStore("kv").get(cle);
+        q.onsuccess = () => ok(q.result === undefined ? memoire.get(cle) : q.result);
+        q.onerror = () => ok(memoire.get(cle));
+      } catch (e) { ok(memoire.get(cle)); }
+    });
+  }
+  async function ecrire(cle, val) {
+    memoire.set(cle, val);
+    const db = await ouvrir();
+    if (!db) return false;
+    return new Promise((ok) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(val, cle);
+        tx.oncomplete = () => ok(true);
+        tx.onerror = () => ok(false);
+        tx.onabort = () => ok(false);
+      } catch (e) { ok(false); }
+    });
+  }
+  async function effacer() {
+    memoire.clear();
+    const db = await ouvrir();
+    if (!db) return;
+    await new Promise((ok) => {
+      try { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").clear(); tx.oncomplete = ok; tx.onerror = ok; } catch (e) { ok(); }
+    });
+  }
+  return { lire, ecrire, effacer };
+})();
+
+function plusTard(fn, ms) {
+  let t = 0;
+  return function () { clearTimeout(t); t = setTimeout(fn, ms); };
+}
+
+// L'aura : les bords de l'écran s'illuminent tant qu'un calcul tourne (placement, temps de route, itinéraire).
+const aura = {
+  n: 0,
+  debut() { this.n++; const a = $("#aura"); if (a) a.classList.add("active"); },
+  fin() { this.n = Math.max(0, this.n - 1); const a = $("#aura"); if (a && !this.n) a.classList.remove("active"); },
+  async pendant(promesse) { this.debut(); try { return await promesse; } finally { this.fin(); } }
+};
+
+// Les messages.
+function toast(texte, ton) {
+  const t = h("div", { class: "toast" + (ton ? " toast-" + ton : ""), role: "status" }, texte);
+  $("#toasts").appendChild(t);
+  anim.entree(t, { y: 12, echelle: .96 });
+  setTimeout(() => anim.sortie(t, { y: 8 }).then(() => t.remove()), ton === "erreur" ? 6500 : 4200);
+}
+
+// Un dialogue construit dans la page. Renvoie la valeur du bouton choisi, ou null.
+// Un bouton peut porter « verifier » : s'il renvoie un message, le dialogue reste ouvert et l'affiche.
+function dialogue(titre, corps, boutons) {
+  return new Promise((resoudre) => {
+    const d = $("#dialogue"), v = $("#voile");
+    const avant = document.activeElement;
+    vider(d);
+    const erreur = h("p", { class: "alerte rouge", role: "alert", hidden: true });
+    function fermer(val) {
+      document.removeEventListener("keydown", clavier, true);
+      Promise.all([anim.sortie(d, { echelle: .97 }), anim.sortie(v)]).then(() => { d.hidden = true; v.hidden = true; });
+      if (avant && avant.focus) try { avant.focus(); } catch (e) { /* rien */ }
+      resoudre(val);
+    }
+    function clavier(e) { if (e.key === "Escape") { e.preventDefault(); fermer(null); } }
+    ajouter(d, [h("h2", { id: "dialogue-titre" }, titre), corps, erreur,
+      h("div", { class: "actions" }, (boutons || [{ texte: "Fermer", valeur: null }]).filter(Boolean).map((b) =>
+        h("button", { class: "btn " + (b.classe || ""), type: "button", onclick: () => {
+          const msg = b.verifier ? b.verifier() : null;
+          if (msg) { erreur.textContent = fr(msg); erreur.hidden = false; anim.eclat(erreur); return; }
+          fermer(b.valeur);
+        } }, b.texte)))]);
+    v.hidden = false; d.hidden = false;
+    v.onclick = () => fermer(null);
+    anim.entree(v);
+    anim.entree(d, { echelle: .97 });
+    document.addEventListener("keydown", clavier, true);
+    const focus = d.querySelector("[autofocus]") || d.querySelector("input:not([type=checkbox]), textarea, select") || d.querySelector(".actions .btn:last-child");
+    if (focus) focus.focus();
+  });
+}
+
+function chargement(bouton, oui) {
+  if (!bouton) return;
+  bouton.classList.toggle("en-cours", !!oui);
+  bouton.disabled = !!oui;
+}
+
+function telechargerFichier(nom, contenu, type) {
+  const url = URL.createObjectURL(contenu instanceof Blob ? contenu : new Blob([contenu], { type: type }));
+  const a = h("a", { href: url, download: nom });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function remettreFichier(nom, blob) {
+  let fichier = null;
+  try { fichier = new File([blob], nom, { type: blob.type }); } catch (e) { fichier = null; }
+  const tactile = !!window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  if (fichier && tactile && navigator.share && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    return navigator.share({ files: [fichier], title: nom }).then(() => "partage", (e) => {
+      if (e && e.name === "AbortError") return "annule";
+      telechargerFichier(nom, blob);
+      return "telechargement";
+    });
+  }
+  telechargerFichier(nom, blob);
+  return Promise.resolve("telechargement");
+}
+function nomFichier(t) { return t.replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").trim(); }

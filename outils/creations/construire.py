@@ -731,7 +731,8 @@ def principal():
     dire("Édition du", edition, "; créations depuis le", periode, "; stock du", stock, "; passage", mode)
     if index_prec and mode == "complet" and index_prec.get("stock") == stock and index_prec.get("depuis"):
         # Une nouvelle construction du même stock (après un changement de la chaîne) : les nouvelles restent les mêmes.
-        depuis = index_prec["depuis"]
+        # Une date de départ égale à sa propre édition ne désigne aucune nouvelle : on repart du mois précédant le stock.
+        depuis = index_prec["depuis"] if index_prec["depuis"] < index_prec["edition"] else moins_mois(stock, 1)
     else:
         depuis = index_prec["edition"] if index_prec else moins_mois(stock, 1)
 

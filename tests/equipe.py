@@ -43,6 +43,7 @@ class FauxSupabase:
         self.sockets = []     # [ws, espace, sujet]
         self.journal = []
         self.refus_jeton = set()
+        self.refus_passerelle = 0   # prochains appels refusés comme par une passerelle (403 sans code)
 
     # -- utilitaires
     def maintenant(self):
@@ -130,6 +131,10 @@ class FauxSupabase:
         uid = self.uid(entetes)
         if not uid:
             return 401, {"code": "PGRST301", "message": "JWT expired"}
+        if self.refus_passerelle:
+            self.refus_passerelle -= 1
+            self.journal.append(("refus", nom))
+            return 403, {"message": "Forbidden"}
         if nom == "mes_espaces_liste":
             return 200, [{"id": e, "nom": self.espaces[e]["nom"], "role": m["role"], "nom_membre": m["nom"]} for (e, u), m in self.membres.items() if u == uid]
         esp = p.get("p_espace")
@@ -514,6 +519,34 @@ def main():
         assert sauvegarde["format"] == "gonyali-sauvegarde" and len(sauvegarde["prospects"]) == 68, sauvegarde.keys()
         print("Sauvegarde : OK.")
 
+        # 17 bis. Un refus passager du serveur ne fait sortir personne : le changement repart ensuite.
+        def changer_statut(page, sv, nom):
+            if page.locator("#sous-vue").is_visible():
+                page.locator("#sous-vue").get_by_role("button", name="Retour").click()
+            page.locator("#o-prospects").click()
+            page.locator("#v-prospects input[type=search]").fill(nom)
+            page.locator("#v-prospects .rang", has_text=re.compile(r"ESSAI\s" + nom[-2:] + r"(?!\d)", re.I)).first.click()
+            sv.get_by_role("button", name="À rappeler").click()
+
+        def statut_serveur(nom):
+            pid = next((k[2] for k, x in faux.objets.items() if k[1] == "prospect" and x["donnees"].get("nom") == "SOCIETE " + nom), None)
+            o = faux.objets.get((next(iter(faux.espaces)), "etat", pid)) if pid else None
+            return o and o["donnees"].get("statut")
+
+        faux.refus_passerelle = 2
+        changer_statut(a, sva, "ESSAI 07")
+        a.wait_for_function("() => document.querySelector('#b-equipe').dataset.etat === 'erreur'", timeout=15000)
+        assert ("refus", "mes_espaces_liste") in faux.journal or ("refus", "envoyer") in faux.journal, faux.journal[-6:]
+        for _ in range(60):
+            if statut_serveur("ESSAI 07") == "rappeler":
+                break
+            a.wait_for_timeout(500)
+        assert statut_serveur("ESSAI 07") == "rappeler", "le changement n'est pas reparti"
+        envoye(a)
+        assert re.match(r"Espace d.équipe", a.locator("#b-equipe").get_attribute("aria-label") or ""), a.locator("#b-equipe").get_attribute("aria-label")
+        assert a.locator(".toast", has_text="ne faites plus partie").count() == 0
+        print("Refus passager : personne ne sort de l'espace, le changement repart.")
+
         # 18. Inès se déconnecte : l'appareil est vidé, l'espace garde tout.
         b.locator("#b-equipe").click()
         dlgb.get_by_role("button", name="Se déconnecter").click()
@@ -521,6 +554,17 @@ def main():
         expect(b.get_by_role("heading", name="Chaque rendez-vous trouve sa route.")).to_be_visible(timeout=15000)
         assert sum(1 for k in faux.objets if k[1] == "prospect") == 68
         print("Déconnexion : OK.")
+
+        # 19. Retiré de l'espace pour de bon : l'appareil en sort à son prochain envoi et garde ses données.
+        del faux.membres[(next(iter(faux.espaces)), faux.users["serhat@exemple.fr"]["id"])]
+        changer_statut(a, sva, "ESSAI 09")
+        expect(a.locator(".toast", has_text="ne faites plus partie")).to_be_visible(timeout=15000)
+        assert re.match(r"Partager avec l.équipe", a.locator("#b-equipe").get_attribute("aria-label") or ""), a.locator("#b-equipe").get_attribute("aria-label")
+        if a.locator("#sous-vue").is_visible():
+            a.locator("#sous-vue").get_by_role("button", name="Retour").click()
+        a.locator("#v-prospects input[type=search]").fill("ESSAI 09")
+        expect(a.locator("#v-prospects .rang", has_text=re.compile(r"ESSAI\s09(?!\d)", re.I)).first).to_be_visible()
+        print("Retrait de l'espace : sortie propre, données gardées.")
 
         a.screenshot(path=str(base.CAPTURES / "equipe-bureau.png"))
         b.screenshot(path=str(base.CAPTURES / "equipe-telephone.png"))

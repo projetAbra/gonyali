@@ -225,8 +225,29 @@ function gererErreurPartage(e) {
     if (!partage.alerteSession) { partage.alerteSession = true; toast("La session de l'espace d'équipe a expiré : reconnectez-vous pour partager à nouveau.", "erreur", { texte: "Se reconnecter", fn: () => ouvrirEspace("connexion") }); }
     return;
   }
-  if (e && (e.code === "42501" || e.statut === 403)) { sortirDeLEspace("Vous ne faites plus partie de l'espace « " + (partage.espace ? partage.espace.nom : "") + " ». Vos données restent sur cet appareil."); return; }
+  if (e && (e.code === "42501" || e.statut === 403)) { verifierAppartenance(e.message); return; }
   indiquerPartage("erreur", (e && e.message) || "Erreur inconnue.");
+}
+// Un refus d'accès ne fait sortir de l'espace que si la liste des espaces du compte le confirme : un serveur en pause,
+// une panne ou un refus d'une autre nature ne déconnecte personne, et les changements en attente repartent ensuite.
+let verificationAppartenance = null;
+function verifierAppartenance(message) {
+  if (verificationAppartenance || !partage.espace) return verificationAppartenance;
+  const esp = { id: partage.espace.id, nom: partage.espace.nom };
+  verificationAppartenance = (async () => {
+    try {
+      const liste = (await appelRpc("mes_espaces_liste", {})) || [];
+      if (!partage.espace || partage.espace.id !== esp.id) return;
+      if (Array.isArray(liste) && liste.some((x) => x && x.id === esp.id)) { indiquerPartage("erreur", message || "Accès refusé, nouvel essai bientôt."); return; }
+      sortirDeLEspace("Vous ne faites plus partie de l'espace « " + esp.nom + " ». Vos données restent sur cet appareil.");
+    } catch (x) {
+      if (x && x.session) { gererErreurPartage(x); return; }
+      indiquerPartage(x && x.horsLigne ? "hors-ligne" : "erreur", (x && x.message) || message || "Erreur inconnue.");
+    } finally {
+      verificationAppartenance = null;
+    }
+  })();
+  return verificationAppartenance;
 }
 
 /* ---------- Envoyer et recevoir ---------- */

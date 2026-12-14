@@ -242,7 +242,9 @@ const carte = {
   /* ---------- La route d'une journée ---------- */
   dessinerJournee(plan, animer) {
     if (this.journeeCouche) { this.journeeCouche.remove(); this.journeeCouche = null; }
-    if (!plan || !plan.points.length) return;
+    if (this.etapesCouche) { this.etapesCouche.remove(); this.etapesCouche = null; }
+    this._planJournee = plan && plan.points.length ? plan : null;
+    if (!this._planJournee) return;
     const g = L.layerGroup();
     const latlngs = plan.trace && plan.trace.length > 1 ? plan.trace : plan.points.map((x) => [x.lat, x.lon]);
     let ligne = null;
@@ -251,16 +253,27 @@ const carte = {
       ligne = L.polyline(latlngs, { renderer: this.svg, color: this.couleurs.bleu, weight: 5, opacity: 1, lineCap: "round", lineJoin: "round", interactive: false, dashArray: plan.estime ? "1 9" : null });
       g.addLayer(ligne);
     }
-    // Des étapes à moins de 300 m l'une de l'autre partagent une seule étiquette : « 9 h 30, 11 h ».
+    this.journeeCouche = g.addTo(this.map);
+    const marqueurs = this.etapesJournee();
+    if (!this._suivreJournee) { this._suivreJournee = () => { if (this._planJournee) this.etapesJournee(); }; this.map.on("zoomend", this._suivreJournee); }
+    if (animer && ligne) anim.trace(ligne._path, marqueurs.map((m) => m._icon && m._icon.firstChild));
+  },
+  // Les étiquettes des étapes. Deux étapes trop proches à l'écran pour être lues partagent une étiquette (« 9 h 30, 11 h ») ;
+  // au zoom, elles se séparent.
+  etapesJournee() {
+    if (this.etapesCouche) { this.etapesCouche.remove(); this.etapesCouche = null; }
+    const plan = this._planJournee;
+    if (!plan) return [];
     const groupes = [];
     plan.points.forEach((x) => {
       if (x.type === "retour") return;
       const texte = x.type === "depart" ? "Départ" : heureTexte(minutesDe(x.rdv.heure));
-      const voisin = groupes.find((gr) => km(gr.lat, gr.lon, x.lat, x.lon) < .3);
-      if (voisin) { voisin.textes.push(texte); voisin.points.push(x); if (x.type === "rdv") voisin.classe = voisin.classe === "bout" ? "bout" : "rdv"; return; }
-      groupes.push({ lat: x.lat, lon: x.lon, textes: [texte], points: [x], classe: x.type === "depart" ? "bout" : x.type === "visite" ? "visite" : "rdv" });
+      const px = this.map.latLngToLayerPoint([x.lat, x.lon]);
+      const voisin = groupes.find((gr) => gr.px.distanceTo(px) < 64);
+      if (voisin) { voisin.textes.push(texte); voisin.points.push(x); if (voisin.classe !== "bout" && x.type === "rdv") voisin.classe = "rdv"; return; }
+      groupes.push({ lat: x.lat, lon: x.lon, px, textes: [texte], points: [x], classe: x.type === "depart" ? "bout" : x.type === "visite" ? "visite" : "rdv" });
     });
-    const marqueurs = [];
+    const g = L.layerGroup(), marqueurs = [];
     groupes.forEach((gr) => {
       const html = "<div class=\"etape-carte " + gr.classe + "\">" + fr(gr.textes.join(", ")).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</div>";
       const mk = L.marker([gr.lat, gr.lon], { icon: L.divIcon({ className: "", html, iconSize: null }), keyboard: false, zIndexOffset: 500 });
@@ -269,8 +282,8 @@ const carte = {
       g.addLayer(mk);
       marqueurs.push(mk);
     });
-    this.journeeCouche = g.addTo(this.map);
-    if (animer && ligne) anim.trace(ligne._path, marqueurs.map((m) => m._icon && m._icon.firstChild));
+    this.etapesCouche = g.addTo(this.map);
+    return marqueurs;
   },
 
   /* ---------- Les secteurs ---------- */

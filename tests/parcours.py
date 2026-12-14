@@ -419,7 +419,7 @@ def main():
         for suffixe, options, mobile in appareils:
             options = dict(options)
             options.pop("default_browser_type", None)
-            ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", accept_downloads=True, **options)
+            ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", accept_downloads=True, service_workers="block", **options)
             ctx.route("**/*", router)
             page = ctx.new_page()
             parcours(page, url, suffixe, mobile)

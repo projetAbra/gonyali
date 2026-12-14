@@ -404,11 +404,21 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 .issues .btn i { width: 10px; height: 10px; border-radius: 50%; }
 .issues kbd { font: 600 11px/1 var(--sans); padding: 3px 6px; border-radius: 5px; background: var(--remplissage); color: var(--texte-2); }
 @media (pointer: coarse) { .issues kbd { display: none; } }
+.rappel-ligne { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.rappel-ligne > span { font-size: 13px; font-weight: 600; color: var(--texte-2); }
+/* Sur téléphone, les issues restent au bas de l'écran pendant qu'on lit le script et qu'on qualifie. */
+@media (max-width: 700px) {
+  .appel .issues { position: sticky; bottom: calc(-1 * clamp(16px, 4vw, 48px)); z-index: 2; margin: 0 calc(-1 * clamp(16px, 4vw, 48px)); padding: 10px clamp(16px, 4vw, 48px) calc(10px + env(safe-area-inset-bottom));
+    grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; background: color-mix(in srgb, var(--fond) 86%, transparent); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou);
+    box-shadow: 0 -.5px 0 var(--separateur); }
+  .appel .issues .btn { min-height: 46px; padding: 0 6px; font-size: 13.5px; gap: 6px; }
+  .rappel-ligne { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}
 .voile { position: fixed; inset: 0; z-index: 1500; background: rgba(0, 0, 0, .32); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .dialogue { position: fixed; z-index: 1600; left: 50%; top: 50%; width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 32px); overflow-y: auto; transform: translate(-50%, -50%);
   padding: 24px; border-radius: 26px; background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); box-shadow: var(--ombre-haute); display: grid; grid-auto-rows: max-content; gap: 16px; }
 .dialogue .actions { justify-content: flex-end; }
-.menu { position: fixed; z-index: 1300; width: min(300px, calc(100% - 24px)); padding: 6px; border-radius: 16px; background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); box-shadow: var(--ombre-haute); display: grid; }
+.menu { position: fixed; z-index: 1300; width: min(300px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: 16px; background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); box-shadow: var(--ombre-haute); display: grid; }
 .menu button { display: flex; align-items: center; gap: 11px; text-align: left; border: 0; background: none; padding: 10px 11px; border-radius: 10px; font-size: 15px; }
 .menu button svg.ic { color: var(--texte-2); }
 .menu button:hover, .menu button:focus-visible { background: var(--remplissage); outline: none; }
@@ -436,6 +446,86 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 @media (min-width: 1001px) { .app:not([hidden]) ~ .toasts { left: calc(50% + 212px); bottom: 78px; } }
 .badge-exemple { display: none; align-items: center; padding: 3px 9px; border-radius: 980px; background: var(--jaune); color: #1d1d1f; font-size: 12px; font-weight: 600; letter-spacing: 0; margin-right: auto; }
 .bandeau-exemple { position: absolute; z-index: 1100; right: 12px; top: 70px; padding: 6px 12px; border-radius: 980px; font-size: 12.5px; font-weight: 600; background: var(--jaune); color: #1d1d1f; }
+/* ---------- L'espace d'équipe : présence, activité, verrous ---------- */
+#b-equipe { position: relative; }
+#b-equipe[data-etat]:not([data-etat=""])::after { content: ""; position: absolute; right: 5px; bottom: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--vert); box-shadow: 0 0 0 2px var(--plein); }
+#b-equipe[data-etat="envoi"]::after, #b-equipe[data-etat="reception"]::after { background: var(--bleu); animation: pulse 1.2s var(--ease-standard) infinite; }
+#b-equipe[data-etat="hors-ligne"]::after { background: var(--orange); }
+#b-equipe[data-etat="erreur"]::after, #b-equipe[data-etat="session"]::after { background: var(--rouge); }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #b-equipe[data-etat]::after { animation: none !important; } }
+#b-equipe .presence { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--vert); color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
+.avatar { display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: var(--remplissage); color: var(--texte); font-size: 14px; font-weight: 700; position: relative; }
+.avatar.en-ligne::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--vert); box-shadow: 0 0 0 2px var(--plein); }
+.activite .avatar { color: #fff; width: 28px; height: 28px; font-size: 12.5px; }
+.activite { font-size: 14.5px; align-items: flex-start; }
+.avatars { display: inline-flex; align-items: center; }
+.avatars .avatar { width: 28px; height: 28px; font-size: 12px; margin-left: -6px; box-shadow: 0 0 0 2px var(--plein); background: var(--teinte-vert); }
+.avatars .avatar:first-child { margin-left: 0; }
+.code-invitation { font: 700 24px/1.2 var(--sans); letter-spacing: .08em; font-variant-numeric: tabular-nums; padding: 12px 14px; border-radius: 14px; background: var(--remplissage); text-align: center; user-select: all; }
+.pastille.en-appel { color: var(--rouge); }
+.pastille.en-appel svg.ic { width: 14px; height: 14px; }
+.toast.avec-action { display: flex; align-items: center; gap: 12px; text-align: left; pointer-events: auto; }
+.toast.avec-action .btn { flex: none; }
+.toast-erreur.avec-action .btn { background: rgba(255, 255, 255, .22); color: #fff; }
+/* ---------- Les coordonnées, le script, la qualification ---------- */
+.coordonnees { display: grid; gap: 8px; }
+.coord-ligne { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.coord-liens { display: flex; gap: 6px; flex-wrap: wrap; }
+.coord-saisie { display: flex; gap: 8px; align-items: center; }
+.coord-plus summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--bleu-texte); padding: 4px 2px; }
+.coord-plus[open] { display: grid; gap: 8px; }
+.script { border-radius: 14px; background: var(--teinte-bleu); padding: 10px 14px; }
+.script summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: 15px; list-style: none; }
+.script summary::-webkit-details-marker { display: none; }
+.script-texte { display: grid; gap: 6px; margin-top: 8px; font-size: 15.5px; line-height: 1.45; }
+.questions { display: grid; gap: 10px; }
+.question { display: grid; gap: 6px; }
+.question > span { font-size: 13px; font-weight: 600; color: var(--texte-2); }
+.question-edition { display: grid; gap: 6px; padding: 10px; border-radius: 12px; background: var(--remplissage-2); }
+.rappel-quand { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 6px; }
+.heures { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; align-items: end; height: 92px; padding: 8px 10px 0; border-radius: 14px; background: var(--plein); }
+.heure { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; }
+.heure i { display: block; border-radius: 4px 4px 2px 2px; background: var(--cyan); transform-origin: bottom; height: 100%; }
+.heure.meilleure i { background: var(--vert); }
+.heure.peu i { opacity: .35; }
+.heure small { font-size: 11px; color: var(--texte-2); font-variant-numeric: tabular-nums; padding-bottom: 6px; }
+.campagne.terminee { opacity: .78; }
+/* ---------- L'agenda : la semaine, la bande des jours, les listes ---------- */
+.vue-agenda { max-width: 260px; }
+.jours-bande { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.autre-date { width: auto; min-height: 36px; padding: 4px 10px; font-size: 14px; }
+.semaine-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; text-align: center; }
+.semaine { display: grid; gap: 10px; }
+.jour-semaine { display: grid; gap: 4px; padding: 8px; border-radius: 14px; background: var(--plein); }
+.jour-semaine.aujourdhui { box-shadow: inset 0 0 0 2px var(--bleu); }
+.tete-jour { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; border: 0; background: none; padding: 4px 6px; text-align: left; color: inherit; font-size: 15px; }
+.rdv-semaine { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 8px; align-items: center; border: 0; background: var(--remplissage-2); border-radius: 10px; padding: 7px 10px; text-align: left; color: inherit; font-size: 14px; }
+.rdv-semaine:hover { background: var(--remplissage); }
+.rdv-semaine .heure { display: block; height: auto; font-weight: 600; font-variant-numeric: tabular-nums; text-align: left; }
+.rdv-semaine.rdv { box-shadow: inset 3px 0 0 var(--vert); }
+.rdv-semaine.visite { box-shadow: inset 3px 0 0 var(--bleu); }
+.rdv-semaine.occupe { box-shadow: inset 3px 0 0 var(--gris); color: var(--texte-2); }
+.rdv-semaine .marques { display: inline-flex; gap: 2px; color: var(--vert); }
+.rdv-semaine .marques svg.ic { width: 15px; height: 15px; }
+.lien-rdv { display: grid; gap: 2px; border: 0; background: none; padding: 0; text-align: left; color: inherit; font-size: 15.5px; }
+/* ---------- Le pilotage ---------- */
+.tuiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.tuile { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border-radius: 16px; background: var(--plein); }
+.tuile b { font-size: 30px; line-height: 1; font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.tuile span { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.tuile span i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.tuile small { font-size: 12.5px; color: var(--texte-2); }
+.entonnoir { display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--plein); }
+.etape-entonnoir { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) 3.5em; gap: 10px; align-items: center; font-size: 14px; }
+.etape-entonnoir .barre { height: 10px; border-radius: 5px; background: var(--remplissage-2); overflow: hidden; }
+.etape-entonnoir .barre i { display: block; height: 100%; border-radius: 5px; transform-origin: left; }
+.etape-entonnoir b { text-align: right; font-variant-numeric: tabular-nums; }
+.tableau { width: 100%; border-collapse: collapse; font-size: 14px; border-radius: 14px; overflow: hidden; background: var(--plein); }
+.tableau th, .tableau td { padding: 9px 10px; text-align: right; box-shadow: inset 0 -.5px 0 var(--separateur); font-variant-numeric: tabular-nums; }
+.tableau th[scope="row"], .tableau thead th:nth-child(-n+2) { text-align: left; }
+.tableau thead th { font-size: 12.5px; font-weight: 600; color: var(--texte-2); }
+.tableau tbody th { font-weight: 600; }
 /* ---------- Téléphone et tablette : la carte plein écran, le panneau devient une feuille ---------- */
 @media (max-width: 1000px) {
   .panneau { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: calc(100dvh - 76px - env(safe-area-inset-top)); border-radius: 26px 26px 0 0;
@@ -454,9 +544,22 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   .panneau.exemple .badge-exemple { display: inline-flex; }
   .app[data-feuille="haut"] .outils-zone, .app[data-feuille="haut"] .reglage-zone { opacity: 0; pointer-events: none; }
   .outils-zone, .reglage-zone { transition: opacity var(--dur-base) var(--ease-standard); }
+  .rappel-quand { grid-template-columns: minmax(0, 1fr); }
   .app:not([hidden]) ~ .toasts { top: calc(8px + env(safe-area-inset-top)); bottom: auto; }
 }
+@media (max-width: 520px) {
+  #onglets button svg.ic { display: none; }
+  #onglets button { font-size: 13px; }
+  .tableau { font-size: 13px; }
+  .tableau th, .tableau td { padding: 8px 6px; }
+  .etape-entonnoir { grid-template-columns: 7.6em minmax(0, 1fr) 3em; }
+}
 </style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gonyali">
 </head>
 <body>
 <section class="accueil" id="accueil" hidden>
@@ -471,7 +574,9 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
       <p class="chapo">Organisez vos <b>campagnes de phoning</b>, puis vos <b>tournées autour des rendez-vous à venir</b>. Gonyali place chaque prospect sur la carte et vous dit quoi faire ensuite.</p>
       <div class="accueil-actions">
         <label class="btn btn-plein" for="f-import" id="depot">Importer vos fichiers Excel</label>
-        <span class="aide">Ou glissez-les ici. Ils restent sur cet appareil.</span>
+        <button class="btn" id="b-equipe-accueil" type="button">Rejoindre mon équipe</button>
+        <button class="btn" id="b-reprise" type="button" hidden></button>
+        <span class="aide">Ou glissez-les ici. Ils restent sur cet appareil, tant que vous ne les partagez pas avec votre équipe.</span>
       </div>
     </div>
     <div class="scene-jeton" id="scene-jeton" aria-hidden="true">
@@ -499,6 +604,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
     <header class="panneau-tete" id="panneau-tete">
       <span class="marque">{{LOGO}}<b>Gonyali</b><span>by Serhat</span></span>
       <span class="badge-exemple">Exemple</span>
+      <button class="btn btn-rond btn-texte" id="b-equipe" type="button" aria-label="Partager avec l'équipe"></button>
       <button class="btn btn-rond btn-texte" id="b-importer" type="button" aria-label="Importer des fichiers"></button>
       <button class="btn btn-rond btn-texte" id="b-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" aria-label="Données et réglages"></button>
     </header>
@@ -507,11 +613,13 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
       <button role="tab" id="o-prospects" aria-controls="v-prospects" aria-selected="true" type="button"></button>
       <button role="tab" id="o-phoning" aria-controls="v-phoning" aria-selected="false" type="button" tabindex="-1"></button>
       <button role="tab" id="o-agenda" aria-controls="v-agenda" aria-selected="false" type="button" tabindex="-1"></button>
+      <button role="tab" id="o-pilotage" aria-controls="v-pilotage" aria-selected="false" type="button" tabindex="-1"></button>
     </div>
     <div class="vues">
       <div class="vue" id="v-prospects" role="tabpanel" aria-labelledby="o-prospects"></div>
       <div class="vue" id="v-phoning" role="tabpanel" aria-labelledby="o-phoning" hidden></div>
       <div class="vue" id="v-agenda" role="tabpanel" aria-labelledby="o-agenda" hidden></div>
+      <div class="vue" id="v-pilotage" role="tabpanel" aria-labelledby="o-pilotage" hidden></div>
       <div class="sous-vue" id="sous-vue" hidden></div>
     </div>
     <footer class="panneau-pied"><p class="signature">Gonyali by Serhat. Pensé et conçu par <b>Serhat ERKUL</b>.</p></footer>
@@ -536,7 +644,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   <p class="bandeau-exemple" id="bandeau-exemple" hidden>Données d’exemple, toutes fictives</p>
 </main>
 
-<input type="file" id="f-import" accept=".xlsx,.xlsm,.csv,.txt" multiple hidden>
+<input type="file" id="f-import" accept=".xlsx,.xlsm,.csv,.txt,.ics,.json" multiple hidden>
 <input type="file" id="f-liste" accept=".xlsx,.xlsm,.csv,.txt" hidden>
 <div class="aura" id="aura" aria-hidden="true"></div>
 <div class="menu" id="menu" role="menu" hidden></div>

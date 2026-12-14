@@ -1,7 +1,7 @@
 /* Le panneau : les trois espaces (Prospects, Phoning, Agenda), les sous-vues, et l'espace Prospects :
    la sélection, ses filtres, sa liste, la fiche d'une entreprise, la zone et la recherche sur la carte. */
 
-const ONGLETS = [["prospects", "Prospects", "position"], ["phoning", "Phoning", "telephone"], ["agenda", "Agenda", "calendrier"]];
+const ONGLETS = [["prospects", "Prospects", "position"], ["phoning", "Phoning", "telephone"], ["agenda", "Agenda", "calendrier"], ["pilotage", "Pilotage", "graphique"]];
 let ongletActuel = "prospects";
 
 function preparerOnglets() {
@@ -37,6 +37,7 @@ function montrerOnglet(id) {
 function rendreOnglet(ouverture) {
   if (ongletActuel === "prospects") rendreProspects();
   else if (ongletActuel === "phoning") rendrePhoning();
+  else if (ongletActuel === "pilotage") rendrePilotage();
   else rendreAgenda(ouverture);
 }
 
@@ -97,11 +98,6 @@ function compter(cle) {
   return n;
 }
 function basculer(liste, valeur) { const i = liste.indexOf(valeur); if (i >= 0) liste.splice(i, 1); else liste.push(valeur); }
-function lienTel(p, classe) {
-  return p.tel ? h("a", { class: classe || "btn btn-plein btn-petit", href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, icone("telephone"), p.tel)
-    : h("a", { class: "btn btn-petit", href: "https://www.google.com/search?q=" + encodeURIComponent(p.nom + " " + (p.ville || "") + " téléphone"), target: "_blank", rel: "noopener", onclick: (ev) => ev.stopPropagation() }, icone("recherche"), "Chercher le numéro");
-}
-
 /* ---------- L'espace Prospects ---------- */
 const prospectsUi = { pret: false, rouleau: null, legende: null, indic: null, champ: null, reste: null };
 let listeMax = 50;
@@ -183,7 +179,7 @@ function rangDe(p) {
     h("i", { style: { background: carte.couleurDe(p) } }),
     h("div", null, h("strong", null, nomAffiche(p)), h("span", { class: "sous" }, sous),
       p.tel ? h("div", { class: "liens" }, h("a", { href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, icone("telephone"), p.tel)) : null),
-    h("div", { class: "droite" }, e.statut ? pastilleStatut(e.statut) : null, barresPriorite(p)));
+    h("div", { class: "droite" }, verrouDe(p.id) ? h("span", { class: "pastille en-appel", title: verrouDe(p.id).nom + " l'appelle en ce moment" }, icone("verrou"), verrouDe(p.id).nom) : e.statut ? pastilleStatut(e.statut) : null, barresPriorite(p)));
 }
 function texteZone() {
   const z = etat.zone;
@@ -279,10 +275,16 @@ function construireFiche(el, p) {
   notes.addEventListener("input", plusTard(() => changerEtat(p, { note: notes.value.trim() }), 500));
   const rappel = h("input", { class: "saisie", type: "date", value: e.rappel || "", "aria-label": "Date du rappel" });
   rappel.addEventListener("change", () => changerEtat(p, { rappel: rappel.value }));
+  const rappelHeure = h("input", { class: "saisie", type: "time", step: 300, value: e.rappelHeure || "", "aria-label": "Heure du rappel" });
+  rappelHeure.addEventListener("change", () => { changerEtat(p, { rappelHeure: rappelHeure.value }); if (rappelHeure.value) demanderNotifications(); });
+  const pris = verrouDe(p.id);
   const c = campagneDuProspect(p);
   const choisir = (code) => {
     if (code === "rdv") { ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "", note: notes.value.trim() }); return; }
-    if (["injoignable", "rappeler", "refus", "opposition"].includes(code)) noterAppel(p, code, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "", rappel: rappel.value, note: notes.value.trim() });
+    if (["injoignable", "rappeler", "refus", "opposition"].includes(code)) {
+      const annuler = noterAppel(p, code, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "", rappel: rappel.value, rappelHeure: rappelHeure.value, note: notes.value.trim() });
+      toast(statutDe(code).nom + " : appel noté.", null, { texte: "Annuler", fn: annuler });
+    }
     else changerEtat(p, { statut: code, rappel: "" });
   };
   const statuts = h("div", { class: "statuts", role: "group", "aria-label": "Statut" }, STATUTS.map((s) => h("button", { type: "button", "data-k": "s:" + s.code, "aria-pressed": String((e.statut || "") === s.code), onclick: () => choisir(s.code) },
@@ -290,21 +292,23 @@ function construireFiche(el, p) {
   const precision = { fichier: "Position de l'établissement, donnée par le fichier", adresse: "Placée à son adresse (IGN)", commune: "Placée au centre de sa commune (IGN)", "": "Pas encore placée sur la carte" }[p.geo || ""];
   const d = distanceCentre(p);
   const rdvs = rdvsDuProspect(p);
-  const appels = (e.appels || []).slice(-6).reverse();
+  const appels = (e.appels || []).slice(-8).reverse();
   ajouter(el, [
     h("div", { class: "entete-vue fiche" }, h("h2", null, nomAffiche(p)),
       nomAffiche(p) !== p.nom ? h("p", { class: "aide" }, p.nom) : null,
       h("p", { class: "aide" }, [p.activite, p.ville].filter(Boolean).join(", ")),
       h("div", { class: "actions", style: { marginTop: "4px" } }, pastilleStatut(e.statut), barresPriorite(p), h("span", { class: "aide" }, "Priorité " + p.niveau + ", " + p.score + " sur 100"))),
-    h("div", { class: "liens-fiche" }, lienTel(p),
-      p.mail ? lien("mailto:" + p.mail, "mail", "Mail") : null,
-      p.site ? lien(p.site, "site", "Site", true) : null,
+    pris ? h("div", { class: "alerte rouge" }, icone("verrou"), h("p", null, pris.nom + " appelle cette entreprise en ce moment.")) : null,
+    blocCoordonnees(p, { mail: true }),
+    h("div", { class: "liens-fiche" },
+      p.site ? lien(/^https?:/i.test(p.site) ? p.site : "https://" + p.site, "site", "Site", true) : null,
       p.siren ? lien("https://annuaire-entreprises.data.gouv.fr/entreprise/" + p.siren, "fiche", "Annuaire", true) : null,
       p.lat !== null ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.allerA(p, 16) }, icone("carte"), "Sur la carte") : null,
       h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "" }) }, icone("calendrier"), "Prendre un RDV")),
     h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Statut"), statuts,
-      e.statut === "rappeler" ? h("label", { class: "champ" }, h("span", null, "À rappeler le"), rappel) : null),
+      e.statut === "rappeler" ? h("div", { class: "champ" }, h("span", null, "À rappeler le"), h("div", { class: "rappel-quand" }, rappel, rappelHeure)) : null),
     h("label", { class: "champ" }, h("span", null, "Note"), notes),
+    blocReponses(e),
     rdvs.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Rendez-vous"), h("div", { class: "groupe-liste" }, rdvs.map((r) => {
       const com = commercialDe(r.commercial);
       return h("button", { class: "ligne", type: "button", onclick: () => ouvrirRdvFiche(r) }, icone("calendrier"),

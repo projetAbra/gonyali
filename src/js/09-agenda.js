@@ -26,7 +26,7 @@ const posDe = (x) => (x && x.lat !== null && x.lat !== undefined ? [x.lat, x.lon
 
 /* ---------- Le plan d'une journée : les points, les trajets, les horaires ---------- */
 function planDe(c, date) {
-  const tous = rdvsDu(c.id, date);
+  const avecOccupes = rdvsDu(c.id, date), occupes = avecOccupes.filter((r) => r.type === "occupe"), tous = avecOccupes.filter((r) => r.type !== "occupe");
   const places = tous.filter((r) => posDe(r));
   const points = [], lieux = lieuxJournee(c, date);
   if (lieux.depart && places.length) points.push({ type: "depart", lat: lieux.depart.lat, lon: lieux.depart.lon, label: lieux.depart.label, lieu: lieux.depart.type });
@@ -38,7 +38,7 @@ function planDe(c, date) {
     route = { cle, legs: points.slice(1).map((x, i) => trajetEstime([points[i].lat, points[i].lon], [x.lat, x.lon])), trace: null, estime: true, enCours: false, echec: false };
     agendaUi.plans.set(cle, route);
   }
-  return { c, date, cle, points, lieux, legs: route.legs, trace: route.trace, estime: route.estime, route, sansPosition: tous.filter((r) => !posDe(r)), tous };
+  return { c, date, cle, points, lieux, legs: route.legs, trace: route.trace, estime: route.estime, route, sansPosition: tous.filter((r) => !posDe(r)), tous, occupes };
 }
 async function calculerRoute(plan) {
   const r = plan.route;
@@ -108,20 +108,41 @@ function rendreAgenda(ouverture) {
     carte.dessinerJournee(null);
     return;
   }
-  const c = commercialActif(), date = jourActif(c);
-  // Le commercial.
-  if (liste.length > 1) v.appendChild(h("div", { class: "puces", role: "group", "aria-label": "Commercial" }, liste.map((x) => puce(x.nom, x.id === c.id, () => {
-    etat.agenda.commercial = x.id; etat.agenda.date = ""; enregistrerReglages(); rendreAgenda(true);
-  }, compte(rdvsAVenir(x.id).length)))));
+  const c = commercialActif(), date = jourActif(c), semaine = etat.agenda.vue === "semaine";
+  // Ce qui attend : saisir dans le CRM, confirmer la veille, relancer.
+  const saisir = aSaisir(), confirmer = aConfirmer(), relancer = aRelancer();
+  if (saisir.length) v.appendChild(h("div", { class: "alerte bleue" }, icone("copier"), h("p", null, pluriel(saisir.length, "rendez-vous à saisir", "rendez-vous à saisir") + " dans le CRM."),
+    h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirASaisir }, "Les voir")));
+  if (confirmer.length) v.appendChild(h("div", { class: "alerte" }, icone("bulle"), h("p", null, pluriel(confirmer.length, "rendez-vous à confirmer", "rendez-vous à confirmer") + " pour " + jourTexte(prochainJourOuvre()) + "."),
+    h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirAConfirmer }, "Confirmer")));
+  if (relancer.length) v.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, pluriel(relancer.length, "relance à faire", "relances à faire") + "."),
+    h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirARelancer }, "Les voir")));
+  // La vue : un jour ou la semaine.
+  v.appendChild(h("div", { class: "segments vue-agenda", role: "group", "aria-label": "Vue de l'agenda" }, [["jour", "Jour"], ["semaine", "Semaine"]].map(([k, t]) =>
+    h("button", { type: "button", "aria-pressed": String((semaine ? "semaine" : "jour") === k), onclick: () => { etat.agenda.vue = k; enregistrerReglages(); rendreAgenda(true); } }, t))));
+  // Le commercial (et toute l'équipe, pour la semaine).
+  if (liste.length > 1 || semaine) v.appendChild(h("div", { class: "puces", role: "group", "aria-label": "Commercial" }, liste.map((x) => puce(x.nom, x.id === c.id && !(semaine && etat.agenda.tous), () => {
+    etat.agenda.commercial = x.id; etat.agenda.tous = false; if (!semaine) etat.agenda.date = ""; enregistrerReglages(); rendreAgenda(true);
+  }, compte(rdvsAVenir(x.id).length))), semaine && liste.length > 1 ? puce("Toute l'équipe", !!etat.agenda.tous, () => { etat.agenda.tous = !etat.agenda.tous; enregistrerReglages(); rendreAgenda(true); }) : null));
+  if (semaine) {
+    semaineAgenda(v, c, date);
+    v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: () => ouvrirPriseRdv(null, { commercial: c.id, date: date < aujourdhui() ? aujourdhui() : date }) }, icone("plus"), "Ajouter un rendez-vous"),
+      etat.equipe.commerciaux.some((x) => x.ics) ? h("button", { class: "btn", type: "button", onclick: () => actualiserAgendasOutlook(true) }, icone("calendrier"), "Mettre à jour depuis Outlook") : null));
+    carte.dessinerJournee(null);
+    actualiserAgendasOutlook(false);
+    return;
+  }
   // Les quatorze prochains jours.
   const auj = aujourdhui(), jours = h("div", { class: "jours", role: "group", "aria-label": "Jour" });
   for (let j = 0; j < 14; j++) {
-    const d = ajouterJours(auj, j), n = rdvsDu(c.id, d).length;
+    const d = ajouterJours(auj, j), n = rdvsDu(c.id, d).filter((r) => r.type !== "occupe").length;
     jours.appendChild(h("button", { type: "button", class: d === auj ? "aujourdhui" : null, "aria-pressed": String(d === date), "aria-label": jourTexte(d) + ", " + pluriel(n, "rendez-vous", "rendez-vous"),
       onclick: () => { etat.agenda.date = d; enregistrerReglages(); rendreAgenda(true); } },
       h("small", null, fmtJourCourt.format(dateLocale(d)).replace(".", "")), h("b", null, String(dateLocale(d).getDate())), h("span", null, Array.from({ length: Math.min(3, n) }, () => h("i")))));
   }
-  v.appendChild(jours);
+  const autre = h("input", { class: "saisie autre-date", type: "date", value: date, "aria-label": "Aller à une autre date" });
+  autre.addEventListener("change", () => { if (autre.value) { etat.agenda.date = autre.value; enregistrerReglages(); rendreAgenda(true); } });
+  v.appendChild(h("div", { class: "jours-bande" }, jours, autre));
   requestAnimationFrame(() => { const b = $("button[aria-pressed=true]", jours); if (b) jours.scrollLeft = Math.max(0, b.offsetLeft - 60); });
   // La journée.
   const plan = planDe(c, date), hor = horaires(plan);
@@ -144,8 +165,13 @@ function rendreAgenda(ouverture) {
   if (plan.sansPosition.length) v.appendChild(h("div", { class: "alerte" }, icone("info"), h("p", null, pluriel(plan.sansPosition.length, "rendez-vous n'est pas encore placé", "rendez-vous ne sont pas encore placés") + " sur la carte."),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => placerRdvs(true) }, "Les placer")));
   if (plan.tous.length) v.appendChild(friseDe(plan, hor));
+  if (plan.occupes.length) v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Aussi dans l'agenda Outlook"), h("div", { class: "groupe-liste" }, plan.occupes.map((r) =>
+    h("button", { class: "ligne", type: "button", onclick: () => ouvrirRdvFiche(r) }, icone("calendrier"), h("span", null, (r.duree >= 1440 ? "Toute la journée" : heureTexte(minutesDe(r.heure)) + " à " + heureTexte(minutesDe(r.heure) + r.duree)) + " : " + (r.titre || "Occupé")), h("span", { class: "fin" }, icone("chevron")))))));
+  if (!plan.tous.length && date >= aujourdhui() && ![0, 6].includes(jourSemaine(date))) v.appendChild(h("div", { class: "campagne" }, h("h3", null, "Une journée libre"),
+    h("p", { class: "aide" }, "Préparez une tournée de prospection : de bons prospects proches les uns des autres, dans l'ordre, avec les heures de passage."),
+    h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: () => preparerTournee(c, date) }, icone("route"), "Préparer une tournée de prospection"))));
   v.appendChild(h("div", { class: "actions" },
-    h("button", { class: "btn btn-plein", type: "button", onclick: () => ouvrirPriseRdv(null, { commercial: c.id, date }) }, icone("plus"), "Ajouter un rendez-vous"),
+    h("button", { class: "btn btn-plein", type: "button", onclick: () => ouvrirPriseRdv(null, { commercial: c.id, date: date < aujourdhui() ? aujourdhui() : date }) }, icone("plus"), "Ajouter un rendez-vous"),
     plan.points.length > 1 ? liensGoogleMaps(plan.points.map((x) => [x.lat, x.lon])).map((l, i, t) => h("a", { class: "btn", href: l.url, target: "_blank", rel: "noopener" }, icone("route"), t.length > 1 ? "Itinéraire, étapes " + l.de + " à " + l.a : "Itinéraire dans Google Maps")) : null,
     plan.tous.length ? h("button", { class: "btn", type: "button", onclick: () => exporterJournee(plan, horaires(plan)) }, icone("exporter"), "Exporter la journée") : null));
   // Les prochains jours chargés, pour se repérer.
@@ -155,6 +181,7 @@ function rendreAgenda(ouverture) {
       h("span", { style: { display: "grid" } }, h("span", null, r.titre || "Rendez-vous"), h("span", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + heureTexte(minutesDe(r.heure)) + (r.ville ? ", " + r.ville : ""))), h("span", { class: "fin" }, icone("chevron")))))));
   v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirEquipe }, icone("groupe"), "Équipe"),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => $("#f-import").click() }, icone("importer"), "Importer des rendez-vous"),
+    etat.equipe.commerciaux.some((x) => x.ics) ? h("button", { class: "btn btn-petit", type: "button", onclick: () => actualiserAgendasOutlook(true) }, icone("calendrier"), "Mettre à jour depuis Outlook") : null,
     etat.rdvs.length ? h("button", { class: "btn btn-petit", type: "button", onclick: exporterAgenda }, icone("exporter"), "Exporter l'agenda") : null));
   // La carte : la route du jour, tracée quand elle change.
   const signature = plan.cle + (plan.estime ? "~" : "");
@@ -162,6 +189,7 @@ function rendreAgenda(ouverture) {
   const cadre = c.id + date;
   if (plan.points.length && (agendaUi.cadre !== cadre || ouverture)) { carte.cadrerPoints(plan.points.map((x) => [x.lat, x.lon])); agendaUi.cadre = cadre; }
   if (plan.estime && plan.points.length > 1) calculerRoute(plan).then((ok) => { if (ok && ongletActuel === "agenda" && etat.agenda.date === date && etat.agenda.commercial === c.id) rendreAgenda(false); });
+  actualiserAgendasOutlook(false);
 }
 
 function friseDe(plan, hor) {
@@ -252,23 +280,31 @@ function ouvrirRdvFiche(r) {
     note.value = r.note || "";
     note.addEventListener("input", plusTard(() => majRdv(r, { note: note.value.trim() }), 500));
     const tel = r.tel || (p && p.tel);
+    const occupe = r.type === "occupe";
     const segments = h("div", { class: "segments", role: "group", "aria-label": "État du rendez-vous" },
       [["prevu", "Prévu"], ["fait", "Fait"], ["annule", "Annulé"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(r.statut === k),
         onclick: () => { majRdv(r, { statut: k }); toast(k === "annule" ? "Rendez-vous annulé." : k === "fait" ? "Rendez-vous marqué comme fait." : "Rendez-vous prévu."); } }, t)));
     ajouter(el, [
-      h("div", { class: "entete-vue" }, h("h2", null, (r.type === "visite" ? "Visite : " : "") + (r.titre || "Rendez-vous")),
-        h("p", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + heureTexte(minutesDe(r.heure)) + ", " + dureeTexte(r.duree) + (com ? ", avec " + com.nom : "")),
+      h("div", { class: "entete-vue" }, h("h2", null, (r.type === "visite" ? "Visite : " : occupe ? "Occupé : " : "") + (r.titre || "Rendez-vous")),
+        h("p", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + (r.duree >= 1440 ? "toute la journée" : heureTexte(minutesDe(r.heure)) + ", " + dureeTexte(r.duree)) + (com ? ", avec " + com.nom : "")),
         h("p", { class: "aide" }, r.adresse || [r.cp, r.ville].filter(Boolean).join(" "))),
       h("div", { class: "liens-fiche" },
-        tel ? h("a", { class: "btn btn-plein btn-petit", href: "tel:" + tel.replace(/\s/g, "") }, icone("telephone"), tel) : null,
-        posDe(r) ? h("a", { class: "btn btn-petit", href: "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + r.lat.toFixed(6) + "," + r.lon.toFixed(6), target: "_blank", rel: "noopener" }, icone("route"), "Y aller") : null,
+        tel ? h("a", { class: "btn btn-plein btn-petit", href: "tel:" + tel.replace(/[^\d+]/g, "") }, icone("telephone"), tel) : null,
+        liensNavigation(r),
         posDe(r) ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.allerA({ lat: r.lat, lon: r.lon, titre: r.titre }, 15) }, icone("carte"), "Sur la carte") : null,
         p ? h("button", { class: "btn btn-petit", type: "button", onclick: () => { montrerOnglet("prospects"); ouvrirFiche(p); } }, icone("fiche"), "La fiche") : null),
+      occupe ? null : h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "CRM"),
+        h("div", { class: "actions" }, h("button", { class: "btn btn-petit" + (r.crm ? "" : " btn-plein"), type: "button", onclick: () => copierPourCrm(r) }, icone("copier"), "Copier pour le CRM"),
+          h("button", { class: "btn btn-petit", type: "button", "aria-pressed": String(!!r.crm), onclick: () => majRdv(r, { crm: !r.crm, crmPar: monNom() || "", crmLe: new Date().toISOString() }) }, icone("coche"), r.crm ? "Saisi dans le CRM" + (r.crmPar ? " (" + r.crmPar + ")" : "") : "Marquer saisi"))),
+      occupe || r.statut === "annule" || r.date < aujourdhui() ? null : h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Confirmer au client"),
+        h("p", { class: "aide" }, messageConfirmation(r)), h("div", { class: "actions" }, liensConfirmation(r))),
       segments,
+      occupe || r.type === "visite" || (r.statut === "prevu" && r.date > aujourdhui()) ? null : blocResultat(r),
       h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Commercial"), choixCom), h("label", { class: "champ" }, h("span", null, "Durée"), duree)),
       h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Date"), date), h("label", { class: "champ" }, h("span", null, "Heure"), heure)),
       h("label", { class: "champ" }, h("span", null, "Note"), note),
-      h("p", { class: "aide" }, ({ phoning: "Pris au phoning", import: "Importé d'un fichier", manuel: "Saisi à la main", suggestion: "Ajouté en passant", exemple: "Donnée d'exemple" }[r.source] || "") + (r.creeLe ? ", le " + dateTexte(r.creeLe.slice(0, 10)) : "") + "."),
+      h("p", { class: "aide" }, ({ phoning: "Pris au phoning", import: "Importé d'un fichier", manuel: "Saisi à la main", suggestion: "Ajouté en passant", exemple: "Donnée d'exemple", outlook: "Venu de l'agenda Outlook", tournee: "Tournée de prospection" }[r.source] || "Rendez-vous")
+        + (r.prisPar ? " par " + r.prisPar : "") + (r.creeLe ? ", le " + dateTexte(r.creeLe.slice(0, 10)) : "") + "."),
       h("div", { class: "actions" }, h("button", { class: "btn btn-danger", type: "button", onclick: async () => {
         const ok = await dialogue("Supprimer ce rendez-vous ?", h("p", null, "Il disparaît de l'agenda. Le prospect garde son statut et ses notes."), [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
         if (!ok) return;
@@ -393,10 +429,10 @@ function ouvrirPriseRdv(p, ctx) {
     const c = !com.length || choixCom.value === "+" ? commercialParNom(nouveau.value, true) : commercialDe(choixCom.value);
     const r = ajouterRdv({ type: "rdv", date: date.value, heure: heure.value, duree: Number(duree.value), commercial: c.id, prospectId: cible.prospect ? cible.prospect.id : "",
       titre: cible.titre, adresse: cible.adresse || "", cp: cible.cp || "", ville: cible.ville || "", tel: cible.tel || "", lat: posDe(cible) ? cible.lat : null, lon: posDe(cible) ? cible.lon : null,
-      note: note.value.trim(), source: ctx.campagne ? "phoning" : "manuel", campagne: ctx.campagne || "" });
+      note: note.value.trim(), source: ctx.campagne ? "phoning" : "manuel", campagne: ctx.campagne || "", prisPar: appelantActuel(ctx.par) });
     if (cible.prospect) noterAppel(cible.prospect, "rdv", { campagne: ctx.campagne || "", par: ctx.par || "", note: ctx.note !== undefined ? ctx.note : undefined });
     enregistrerAgenda();
-    toast("Rendez-vous le " + jourTexte(r.date) + " à " + heureTexte(minutesDe(r.heure)) + " avec " + c.nom + ".");
+    toast("Rendez-vous le " + jourTexte(r.date) + " à " + heureTexte(minutesDe(r.heure)) + " avec " + c.nom + ".", null, { texte: "Copier pour le CRM", fn: () => copierPourCrm(r) });
     return true;
   });
 }
@@ -411,7 +447,7 @@ async function ouvrirEquipe() {
   // Un champ d'adresse : on tape, l'IGN propose, on choisit. Vider le champ retire l'adresse.
   const champAdresse = (c, cle, titre, aide) => {
     const qui = c.nom ? " de " + c.nom : " de ce commercial";
-    const champ = h("input", { class: "saisie", type: "search", value: c[cle] ? c[cle].label : "", placeholder: cle === "agence" ? "Adresse de l'agence" : "Adresse du domicile",
+    const champ = h("input", { class: "saisie", type: "search", value: c[cle] ? c[cle].label : "", placeholder: cle === "agence" ? "Adresse de l'agence" : c[cle] && c[cle].approche ? "Commune connue de l'équipe ; l'adresse exacte se saisit sur son appareil" : "Adresse du domicile",
       "aria-label": (cle === "agence" ? "Adresse de l'agence" : "Adresse du domicile") + qui });
     const sugg = h("div", { class: "groupe-liste", hidden: true });
     saisies.push({ c, cle, champ, titre });
@@ -424,7 +460,7 @@ async function ouvrirEquipe() {
       let l = [];
       try { l = await chercherLieux(q, 4); } catch (e) { l = []; }
       if (n !== demande) return;
-      l.forEach((x) => sugg.appendChild(h("button", { class: "ligne", type: "button", onclick: () => { c[cle] = { label: x.label, lat: x.lat, lon: x.lon }; champ.value = x.label; sugg.hidden = true; } },
+      l.forEach((x) => sugg.appendChild(h("button", { class: "ligne", type: "button", onclick: () => { c[cle] = { label: x.label, lat: x.lat, lon: x.lon, ville: x.ville || "" }; champ.value = x.label; sugg.hidden = true; } },
         icone("position"), h("span", null, x.label))));
       sugg.hidden = !sugg.firstChild;
     }, 250));
@@ -440,6 +476,8 @@ async function ouvrirEquipe() {
       debut.addEventListener("change", () => { c.debut = debut.value || "08:30"; });
       const fin = h("input", { class: "saisie", type: "time", step: 900, value: c.fin || "18:30", "aria-label": "Fin de journée" });
       fin.addEventListener("change", () => { c.fin = fin.value || "18:30"; });
+      const ics = h("input", { class: "saisie", type: "url", value: c.ics || "", placeholder: "https://outlook.office365.com/owa/calendar/…/calendar.ics", "aria-label": "Agenda Outlook publié" + (c.nom ? " de " + c.nom : "") });
+      ics.addEventListener("input", () => { c.ics = ics.value.trim(); });
       const habituel = h("div", { class: "segments", role: "group", "aria-label": "Départ habituel" + (c.nom ? " de " + c.nom : "") });
       const dessinerHabituel = () => {
         vider(habituel);
@@ -450,9 +488,12 @@ async function ouvrirEquipe() {
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, nom, h("button", { class: "btn btn-rond btn-texte btn-danger", type: "button", "aria-label": "Retirer " + (c.nom || "ce commercial"),
           onclick: () => { copie.splice(i, 1); dessiner(); } }, icone("poubelle"))),
         champAdresse(c, "agence", "Agence"),
-        champAdresse(c, "domicile", "Domicile", "Pour les jours où il part de chez lui. L'adresse reste sur cet appareil."),
+        champAdresse(c, "domicile", "Domicile", "Pour les jours où il part de chez lui. L'adresse exacte reste sur cet appareil ; l'équipe n'en voit que la commune."),
         h("div", { class: "champ" }, h("span", null, "Départ habituel"), habituel, h("p", { class: "aide" }, "Chaque jour de l'agenda peut partir de l'autre lieu, et rentrer à l'un ou à l'autre.")),
-        h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Début"), debut), h("label", { class: "champ" }, h("span", null, "Fin"), fin))));
+        h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Début"), debut), h("label", { class: "champ" }, h("span", null, "Fin"), fin)),
+        h("details", { class: "champ" }, h("summary", { style: { cursor: "pointer" } }, c.ics ? "Agenda Outlook publié : relié" : "Relier son agenda Outlook (facultatif)"),
+          h("div", { style: { display: "grid", gap: "6px", marginTop: "6px" } }, ics,
+            h("p", { class: "aide" }, "Les rendez-vous posés dans le CRM arrivent dans son Outlook : avec ce lien, Gonyali les lit tout seul. Dans Outlook sur le web : Paramètres, Calendrier, Calendriers partagés, Publier un calendrier, puis copiez le lien ICS. « Peut afficher les titres et les lieux » suffit. Si votre entreprise ne l'autorise pas, importez un fichier .ics exporté d'Outlook.")))));
     });
     liste.appendChild(h("button", { class: "btn", type: "button", onclick: () => { copie.push({ id: nouvelId("v"), nom: "", agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30" }); dessiner(); const champs = $$("input[aria-label^='Prénom du commercial']", liste); if (champs.length) champs[champs.length - 1].focus(); } }, icone("plus"), "Ajouter un commercial"));
   };
@@ -476,12 +517,19 @@ async function ouvrirEquipe() {
     if (!copie.length) { toast("Gardez au moins un commercial pour ces rendez-vous.", "erreur"); return; }
     etat.rdvs.forEach((r) => { if (retires.some((c) => c.id === r.commercial)) r.commercial = copie[0].id; });
   }
+  const avant = new Map(etat.equipe.commerciaux.map((c) => [c.id, JSON.stringify(commercialPartage(c))]));
+  const appelantsAvant = etat.equipe.appelants.join("|");
   etat.equipe.commerciaux = copie.map((c) => Object.assign(c, { nom: c.nom.trim() }));
   etat.equipe.appelants = appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+  etat.equipe.commerciaux.forEach((c) => { if (avant.get(c.id) !== JSON.stringify(commercialPartage(c))) { c.maj = new Date().toISOString(); partageNoter("commercial", c.id); } });
+  retires.forEach((c) => partageSupprimer("commercial", c.id));
+  etat.rdvs.forEach((r) => { if (retires.some((c) => c.id === r.commercial)) partageNoter("rdv", r.id, ["commercial"]); });
+  if (appelantsAvant !== etat.equipe.appelants.join("|")) partageNoter("equipe", "appelants");
   agendaUi.plans.clear(); agendaUi.dessine = "";
   enregistrerAgenda();
   recalculer("agenda");
   toast("Équipe enregistrée.");
+  if (etat.equipe.commerciaux.some((c) => c.ics)) actualiserAgendasOutlook(true);
 }
 
 /* ---------- Les rendez-vous importés ---------- */
@@ -495,9 +543,9 @@ function importerRdvs(liste) {
       adresse: x.adresse || (p ? p.adresse : ""), cp: x.cp || (p ? p.cp : ""), ville: x.ville || (p ? p.ville : ""), tel: x.tel || (p ? p.tel : ""),
       lat: x.lat !== null ? x.lat : (p ? p.lat : null), lon: x.lon !== null ? x.lon : (p ? p.lon : null), note: x.note, statut: x.statut, source: "import", prospectId: p ? p.id : "" };
     const existant = etat.rdvs.find((r) => r.date + "|" + r.heure + "|" + r.commercial + "|" + normaliser(r.titre || r.adresse) === cle);
-    if (existant) { Object.assign(existant, champs); majs++; }
-    else { etat.rdvs.push(Object.assign({ id: nouvelId("r"), creeLe: new Date().toISOString() }, champs)); ajoutes++; }
-    if (p && x.statut !== "annule" && !["rdv", "client"].includes(etatDe(p).statut)) etat.etats[p.id] = Object.assign({}, etatDe(p), { statut: "rdv", maj: new Date().toISOString() });
+    if (existant) { Object.assign(existant, champs, { maj: new Date().toISOString() }); partageNoter("rdv", existant.id); majs++; }
+    else { const r = Object.assign({ id: nouvelId("r"), creeLe: new Date().toISOString(), maj: new Date().toISOString(), prisPar: "" }, champs); etat.rdvs.push(r); partageNoter("rdv", r.id); ajoutes++; }
+    if (p && x.statut !== "annule" && !["rdv", "client"].includes(etatDe(p).statut)) { etat.etats[p.id] = Object.assign({}, etatDe(p), { statut: "rdv", maj: new Date().toISOString() }); partageNoter("etat", p.id, ["statut", "maj"]); }
   }
   agendaUi.plans.clear(); agendaUi.dessine = "";
   enregistrerAgenda();
@@ -507,7 +555,7 @@ function importerRdvs(liste) {
 // Placer les rendez-vous importés sans position : géocodage IGN de leur adresse.
 let placementRdv = false;
 async function placerRdvs(annoncer) {
-  const manquants = etat.rdvs.filter((r) => !posDe(r) && !r.geoEchec && (r.adresse || r.cp || r.ville));
+  const manquants = etat.rdvs.filter((r) => !posDe(r) && !r.geoEchec && r.type !== "occupe" && r.statut !== "annule" && (r.adresse || r.cp || r.ville));
   if (!manquants.length || placementRdv) return;
   placementRdv = true;
   let n = 0;
@@ -516,7 +564,7 @@ async function placerRdvs(annoncer) {
     for (const r of manquants) {
       let x = null;
       try { x = await geocoderProspect({ adresse: r.adresse, cp: r.cp, ville: r.ville, insee: "" }); } catch (e) { x = undefined; }
-      if (x) { r.lat = x.lat; r.lon = x.lon; n++; } else if (x === null) r.geoEchec = true;
+      if (x) { r.lat = x.lat; r.lon = x.lon; n++; partageNoter("rdv", r.id, ["lat", "lon"]); } else if (x === null) { r.geoEchec = true; partageNoter("rdv", r.id, ["geoEchec"]); }
     }
   } finally { aura.fin(); placementRdv = false; }
   agendaUi.plans.clear(); agendaUi.dessine = "";

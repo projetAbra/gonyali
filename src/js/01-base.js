@@ -84,7 +84,17 @@ const ICONES = {
   calendrier: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4",
   voiture: "M5 16h14M6.2 16l1.4-5a2 2 0 0 1 1.9-1.5h5a2 2 0 0 1 1.9 1.5l1.4 5M6 16v3m12-3v3M8.5 13.2h.01M15.5 13.2h.01",
   eclair: "M13 3 5 14h6l-1 7 8-11h-6z",
-  reglages: "M4 7h10m4 0h2M4 17h4m4 0h8M14 5v4m-6 6v4"
+  reglages: "M4 7h10m4 0h2M4 17h4m4 0h8M14 5v4m-6 6v4",
+  graphique: "M5 20V11m7 9V5m7 15v-6M3 20h18",
+  copier: "M9 9h10v11H9zM5 15V4h10",
+  lien: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  bulle: "M4 5h16v11H10l-5 4v-4H4z",
+  annuler: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+  script: "M7 4h10a2 2 0 0 1 2 2v14l-3-2-3 2-3-2-3 2V6a2 2 0 0 1 2-2Zm2 5h6m-6 4h4",
+  sauvegarde: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
+  cloche: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0",
+  boussole: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",
+  verrou: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"
 };
 function icone(nom) {
   const s = h("svg:svg", { class: "ic", viewBox: "0 0 24 24", "aria-hidden": "true" });
@@ -179,13 +189,17 @@ const stock = (() => {
       } catch (e) { ok(false); }
     });
   }
-  async function effacer() {
+  async function effacer(sauf) {
+    const garder = {};
+    for (const k of sauf || []) garder[k] = await lire(k);
     memoire.clear();
     const db = await ouvrir();
-    if (!db) return;
-    await new Promise((ok) => {
-      try { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").clear(); tx.oncomplete = ok; tx.onerror = ok; } catch (e) { ok(); }
-    });
+    if (db) {
+      await new Promise((ok) => {
+        try { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").clear(); tx.oncomplete = ok; tx.onerror = ok; } catch (e) { ok(); }
+      });
+    }
+    for (const k of Object.keys(garder)) if (garder[k] !== undefined) await ecrire(k, garder[k]);
   }
   return { lire, ecrire, effacer };
 })();
@@ -204,37 +218,58 @@ const aura = {
 };
 
 // Les messages.
-function toast(texte, ton) {
-  const t = h("div", { class: "toast" + (ton ? " toast-" + ton : ""), role: "status" }, texte);
+function toast(texte, ton, action) {
+  const t = h("div", { class: "toast" + (ton ? " toast-" + ton : "") + (action ? " avec-action" : ""), role: "status" }, h("span", null, texte));
+  let parti = false;
+  const partir = () => { if (parti) return; parti = true; anim.sortie(t, { y: 8 }).then(() => t.remove()); };
+  if (action) t.appendChild(h("button", { class: "btn btn-petit", type: "button", onclick: () => { partir(); action.fn(); } }, action.texte));
   $("#toasts").appendChild(t);
   anim.entree(t, { y: 12, echelle: .96 });
-  setTimeout(() => anim.sortie(t, { y: 8 }).then(() => t.remove()), ton === "erreur" ? 6500 : 4200);
+  setTimeout(partir, action ? 8000 : ton === "erreur" ? 6500 : 4200);
+  return t;
 }
 
 // Un dialogue construit dans la page. Renvoie la valeur du bouton choisi, ou null.
 // Un bouton peut porter « verifier » : s'il renvoie un message, le dialogue reste ouvert et l'affiche.
+let dialogueOuvert = 0;
 function dialogue(titre, corps, boutons) {
   return new Promise((resoudre) => {
     const d = $("#dialogue"), v = $("#voile");
     const avant = document.activeElement;
+    const numero = ++dialogueOuvert;
+    let ferme = false, occupe = false;
     vider(d);
     const erreur = h("p", { class: "alerte rouge", role: "alert", hidden: true });
     function fermer(val) {
+      if (ferme) return;
+      ferme = true;
       document.removeEventListener("keydown", clavier, true);
-      Promise.all([anim.sortie(d, { echelle: .97 }), anim.sortie(v)]).then(() => { d.hidden = true; v.hidden = true; });
-      if (avant && avant.focus) try { avant.focus(); } catch (e) { /* rien */ }
+      Promise.all([anim.sortie(d, { echelle: .97 }), anim.sortie(v)]).then(() => { if (numero === dialogueOuvert) { d.hidden = true; v.hidden = true; } });
+      if (avant && avant.focus && document.body.contains(avant)) try { avant.focus(); } catch (e) { /* rien */ }
       resoudre(val);
     }
-    function clavier(e) { if (e.key === "Escape") { e.preventDefault(); fermer(null); } }
-    ajouter(d, [h("h2", { id: "dialogue-titre" }, titre), corps, erreur,
+    function clavier(e) { if (e.key === "Escape" && !occupe) { e.preventDefault(); fermer(null); } }
+    const montrerErreur = (msg) => { erreur.textContent = fr(msg); erreur.hidden = false; anim.eclat(erreur); };
+    ajouter(d, [h("h2", { id: "dialogue-titre" }, titre), typeof corps === "function" ? corps(fermer) : corps, erreur,
       h("div", { class: "actions" }, (boutons || [{ texte: "Fermer", valeur: null }]).filter(Boolean).map((b) =>
-        h("button", { class: "btn " + (b.classe || ""), type: "button", onclick: () => {
+        h("button", { class: "btn " + (b.classe || ""), type: "button", onclick: async (ev) => {
+          if (occupe) return;
           const msg = b.verifier ? b.verifier() : null;
-          if (msg) { erreur.textContent = fr(msg); erreur.hidden = false; anim.eclat(erreur); return; }
+          if (msg) { montrerErreur(msg); return; }
+          if (b.agir) {
+            const bouton = ev.currentTarget;
+            occupe = true; erreur.hidden = true;
+            chargement(bouton, true);
+            let m = null;
+            try { m = await b.agir(); } catch (e) { m = (e && e.message) || "Une erreur est survenue."; }
+            occupe = false;
+            chargement(bouton, false);
+            if (m) { montrerErreur(m); return; }
+          }
           fermer(b.valeur);
         } }, b.texte)))]);
     v.hidden = false; d.hidden = false;
-    v.onclick = () => fermer(null);
+    v.onclick = () => { if (!occupe) fermer(null); };
     anim.entree(v);
     anim.entree(d, { echelle: .97 });
     document.addEventListener("keydown", clavier, true);

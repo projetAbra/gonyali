@@ -61,8 +61,13 @@ const feuille = {
 /* ---------- L'import : des prospects, des rendez-vous, ou les deux ---------- */
 let importEnCours = false;
 async function importer(fichiers) {
-  fichiers = Array.from(fichiers || []).filter((f) => /\.(xlsx|xlsm|csv|txt)$/i.test(f.name));
-  if (!fichiers.length) { toast("Choisissez des fichiers Excel (.xlsx) ou CSV.", "erreur"); return; }
+  fichiers = Array.from(fichiers || []);
+  const sauvegardes = fichiers.filter((f) => /\.json$/i.test(f.name));
+  if (sauvegardes.length) { await restaurerFichier(sauvegardes[0]); fichiers = fichiers.filter((f) => !sauvegardes.includes(f)); if (!fichiers.length) return; }
+  const agendas = fichiers.filter((f) => /\.ics$/i.test(f.name));
+  fichiers = fichiers.filter((f) => /\.(xlsx|xlsm|csv|txt)$/i.test(f.name));
+  if (agendas.length) { for (const f of agendas) await importerFichierIcs(f); if (!fichiers.length) return; }
+  if (!fichiers.length) { toast("Choisissez des fichiers Excel (.xlsx), CSV ou des agendas Outlook (.ics).", "erreur"); return; }
   if (importEnCours) return;
   importEnCours = true;
   const bouton = $("#b-importer");
@@ -71,7 +76,7 @@ async function importer(fichiers) {
   let total = 0, ajoutes = 0, completes = 0, rdvAjoutes = 0, rdvMajs = 0;
   const erreurs = [];
   try {
-    if (etat.exemple) { await toutEffacer(); etat.exemple = false; agendaUi.plans.clear(); }
+    if (etat.exemple) { await toutEffacer(true); etat.exemple = false; agendaUi.plans.clear(); }
     for (const fichier of fichiers) {
       try {
         const feuilles = await lireFichier(fichier);
@@ -91,8 +96,8 @@ async function importer(fichiers) {
           const liste = prospectsDuFichier(deProspects, fichier.name, choisies);
           const r = fusionner(liste);
           total += liste.length; ajoutes += r.ajoutes; completes += r.completes;
-          etat.imports.push({ nom: fichier.name, le: new Date().toISOString(), lignes: liste.length, ajoutes: r.ajoutes, resume: resumeRecherche(feuilles) });
-        } else etat.imports.push({ nom: fichier.name, le: new Date().toISOString(), lignes: 0, ajoutes: 0, resume: "Rendez-vous" });
+          noterImport({ nom: fichier.name, lignes: liste.length, ajoutes: r.ajoutes, resume: resumeRecherche(feuilles) });
+        } else noterImport({ nom: fichier.name, lignes: 0, ajoutes: 0, resume: "Rendez-vous" });
       } catch (e) {
         erreurs.push(fichier.name + " : " + (e && e.message ? e.message : "lecture impossible."));
       }
@@ -111,6 +116,13 @@ async function importer(fichiers) {
   if (!total) montrerOnglet("agenda");
   placerManquants();
   placerRdvs();
+  if (partageActif()) partageEnvoyer();
+}
+function noterImport(x) {
+  const i = Object.assign({ id: nouvelId("i"), le: new Date().toISOString(), par: monNom() }, x);
+  etat.imports.push(i);
+  partageNoter("import", i.id);
+  return i;
 }
 
 // Placer sur la carte ce que le fichier ne place pas (anciens exports, autres fichiers), avec le géocodage de l'IGN.
@@ -151,8 +163,8 @@ async function placerManquants() {
       let r = cache[cle];
       if (r === undefined) { try { r = await geocoderCommune(liste[0].cp, liste[0].ville); } catch (e) { r = undefined; } if (r !== undefined) cache[cle] = r; }
       liste.forEach((p) => {
-        if (r) { p.lat = r.lat; p.lon = r.lon; p.geo = "commune"; if (!p.insee && r.insee) { p.insee = r.insee; enrichir(p); } placement.places++; }
-        else if (r === null && !p.adresse) p.geoEchec = true;
+        if (r) { p.lat = r.lat; p.lon = r.lon; p.geo = "commune"; if (!p.insee && r.insee) { p.insee = r.insee; enrichir(p); } placement.places++; partageNoter("prospect", p.id, ["lat", "lon", "geo", "insee"]); }
+        else if (r === null && !p.adresse) { p.geoEchec = true; partageNoter("prospect", p.id, ["geoEchec"]); }
       });
     });
     if (placement.places) {
@@ -173,10 +185,11 @@ async function placerManquants() {
         if (r === undefined) { try { r = await geocoderAdresse(p); } catch (e) { r = undefined; } if (r !== undefined) cache[cle] = r; }
         if (r) {
           p.lat = r.lat; p.lon = r.lon; p.geo = "adresse"; placement.precises++;
+          partageNoter("prospect", p.id, ["lat", "lon", "geo"]);
           const mk = carte.points.get(p.id);
           if (mk) mk.setLatLng([p.lat, p.lon]);
           if (++lot >= 300) { lot = 0; recalculer("placement"); }
-        } else if (r === null) p.adresseEchec = true;
+        } else if (r === null) { p.adresseEchec = true; partageNoter("prospect", p.id, ["adresseEchec"]); }
       });
     }
   } finally { aura.fin(); }
@@ -260,11 +273,16 @@ function appliquerTheme(t) {
 /* ---------- Le menu ---------- */
 function ouvrirMenu() {
   const m = $("#menu"), b = $("#b-menu");
-  if (!m.hidden) { fermerMenu(); return; }
+  // Un menu en train de se fermer compte comme fermé : le bouton le rouvre aussitôt.
+  if (!m.hidden && m.dataset.ferme !== "1") { fermerMenu(); return; }
+  m.dataset.ferme = "";
   vider(m);
   const item = (ic, texte, fn) => h("button", { type: "button", role: "menuitem", onclick: () => { fermerMenu(); fn(); } }, icone(ic), texte);
   const t = THEMES.findIndex((x) => x[0] === theme);
   ajouter(m, [
+    item("groupe", partage.espace ? "Espace d'équipe : " + partage.espace.nom : "Partager avec l'équipe", () => ouvrirEspace()),
+    partage.espace ? item("horloge", "Activité de l'équipe", () => { montrerOnglet("phoning"); ouvrirActivite(); }) : null,
+    h("hr"),
     item("importer", "Importer des fichiers", () => $("#f-import").click()),
     item("exporter", "Exporter la sélection (Excel)", () => exporterSelection()),
     etat.rdvs.length ? item("calendrier", "Exporter l'agenda (Excel)", () => exporterAgenda()) : null,
@@ -272,19 +290,24 @@ function ouvrirMenu() {
     item("groupe", "L'équipe", () => ouvrirEquipe()),
     item("etoile", etat.prioritaires ? "Communes prioritaires (" + fmt.format(etat.prioritaires.codes.length) + ")" : "Ajouter des communes prioritaires", () => listeAnnexe("prioritaires")),
     item("croix", etat.exclusions ? "Liste d'exclusion (" + fmt.format(etat.exclusions.sirens.length + etat.exclusions.sirets.length + etat.exclusions.noms.length) + ")" : "Ajouter une liste d'exclusion", () => listeAnnexe("exclusions")),
+    extractionDisponible ? item("importer", "Reprendre la dernière extraction", importerExtraction) : null,
     item("fiche", "Fichiers importés", () => historique()),
+    item("sauvegarde", "Sauvegarder toutes les données", () => sauvegarderTout()),
+    item("importer", "Restaurer une sauvegarde", () => restaurerSauvegarde()),
     etat.prospects.some((p) => (p.lat === null && !p.geoEchec) || (p.geo === "commune" && p.adresse && !p.adresseEchec)) ? item("position", "Placer et préciser les adresses", () => placerManquants()) : null,
     h("hr"),
     item("reglages", "Apparence : " + THEMES[t][1], () => { const s = THEMES[(t + 1) % THEMES.length][0]; appliquerTheme(s); stock.ecrire("theme", s); toast("Apparence " + THEMES[(t + 1) % THEMES.length][1] + "."); }),
     item("recherche", "Recherche rapide (Ctrl K)", () => ouvrirPalette()),
-    item("poubelle", "Effacer toutes les données", () => effacerTout()),
+    item("poubelle", partage.espace ? "Effacer les données de cet appareil" : "Effacer toutes les données", () => effacerTout()),
     h("hr"),
     h("p", { class: "signature" }, NOM_OUTIL + ". " + SIGNATURE + ".")
   ]);
   const r = b.getBoundingClientRect();
-  m.style.top = Math.round(Math.min(r.bottom + 8, window.innerHeight - 460)) + "px";
   m.style.left = Math.round(Math.max(12, Math.min(window.innerWidth - 312, r.right - 300))) + "px";
   m.hidden = false; b.setAttribute("aria-expanded", "true");
+  // Le menu tient dans l'écran : sous le bouton s'il y a la place, sinon remonté, et il défile s'il est trop long.
+  const haut = Math.min(m.scrollHeight, window.innerHeight - 24);
+  m.style.top = Math.round(Math.max(12, Math.min(r.bottom + 8, window.innerHeight - haut - 12))) + "px";
   anim.entree(m, { y: -6, echelle: .98 });
   const premier = $("button", m); if (premier) premier.focus();
   setTimeout(() => document.addEventListener("click", fermerMenuDehors), 0);
@@ -293,9 +316,10 @@ function fermerMenuDehors(e) { if (!$("#menu").contains(e.target) && !$("#b-menu
 function fermerMenu() {
   const m = $("#menu");
   document.removeEventListener("click", fermerMenuDehors);
-  if (m.hidden) return;
+  if (m.hidden || m.dataset.ferme === "1") return;
+  m.dataset.ferme = "1";
   $("#b-menu").setAttribute("aria-expanded", "false");
-  anim.sortie(m, { y: -4 }).then(() => { m.hidden = true; });
+  anim.sortie(m, { y: -4 }).then(() => { if (m.dataset.ferme === "1") m.hidden = true; });
 }
 
 // Une liste annexe : des communes à travailler d'abord, ou des entreprises à ne pas appeler.
@@ -311,6 +335,7 @@ async function listeAnnexe(type) {
   if (choix === "retirer") {
     etat[type] = null;
     if (prio) { etat.filtres.prioritaires = false; marquerPrioritaires(); }
+    partageNoter("liste", type);
     await enregistrerTout(); recalculer("etat"); toast("Liste retirée."); return;
   }
   if (choix !== "choisir") return;
@@ -334,6 +359,7 @@ async function listeAnnexe(type) {
         etat.exclusions = Object.assign({ nom: f.name }, x);
         toast(pluriel(etat.prospects.filter(exclu).length, "prospect exclu", "prospects exclus") + " des listes grâce à " + f.name + ".");
       }
+      partageNoter("liste", type);
       await enregistrerTout();
       recalculer("etat");
     } catch (e) { toast(f.name + " : " + e.message, "erreur"); }
@@ -348,7 +374,15 @@ function historique() {
     h("p", { class: "aide" }, "Au total : " + pluriel(etat.prospects.length, "prospect") + ", dont " + fmt.format(etat.prospects.filter((p) => p.lat !== null).length) + " sur la carte, et " + pluriel(etat.rdvs.length, "rendez-vous", "rendez-vous") + " dans l'agenda.")));
 }
 async function effacerTout() {
-  const ok = await dialogue("Effacer toutes les données ?", h("p", null, "Les prospects importés, leurs statuts et notes, les campagnes, l'équipe et l'agenda seront effacés de cet appareil. Vos fichiers Excel ne sont pas touchés. Pensez à exporter d'abord ce que vous voulez garder."),
+  if (partage.espace) {
+    const ok = await dialogue("Effacer les données de cet appareil ?", h("p", null, "Les données de l'espace « " + partage.espace.nom + " » restent dans l'espace : elles reviennent sur cet appareil dans la foulée. Utile si l'appareil affiche des données incohérentes."),
+      [{ texte: "Annuler", valeur: false }, { texte: "Effacer et recharger", valeur: true, classe: "btn-danger" }]);
+    if (!ok) return;
+    await toutEffacer(true);
+    location.reload();
+    return;
+  }
+  const ok = await dialogue("Effacer toutes les données ?", h("p", null, "Les prospects importés, leurs statuts et notes, les campagnes, l'équipe et l'agenda seront effacés de cet appareil. Vos fichiers Excel ne sont pas touchés. Pensez à exporter d'abord ce que vous voulez garder, ou à sauvegarder toutes les données."),
     [{ texte: "Annuler", valeur: false }, { texte: "Tout effacer", valeur: true, classe: "btn-danger" }]);
   if (!ok) return;
   await toutEffacer();
@@ -370,6 +404,8 @@ function ouvrirPalette() {
     ["Tracer un rayon", "rayon", () => carte.choisirOutil("rayon")], ["Zone en temps de route", "temps", () => carte.choisirOutil("temps")], ["Tracer au lasso", "lasso", () => carte.choisirOutil("lasso")],
     ["Effacer la zone", "croix", () => carte.effacerZone()], ["Découper en secteurs", "groupe", () => { montrerOnglet("prospects"); ouvrirSecteurs(); }],
     ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }],
+    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
+    ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
   const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { v.hidden = true; }); };
   const remplir = () => {
@@ -505,12 +541,13 @@ function equipeEtAgendaExemple() {
   etat.agenda = { commercial: camille.id, date: jours[0] || auj };
 }
 async function lancerExemple() {
-  await toutEffacer();
+  await toutEffacer(true);
   agendaUi.plans.clear();
+  // L'exemple reste sur cet appareil : il ne part jamais dans l'espace d'équipe.
+  etat.exemple = true;
   fusionner(prospectsExemple());
   equipeEtAgendaExemple();
-  etat.exemple = true;
-  etat.imports.push({ nom: "Exemple", le: new Date().toISOString(), lignes: etat.prospects.length, ajoutes: etat.prospects.length, resume: "Données fictives autour de Caen" });
+  etat.imports.push({ id: "i-exemple", nom: "Exemple", le: new Date().toISOString(), lignes: etat.prospects.length, ajoutes: etat.prospects.length, resume: "Données fictives autour de Caen" });
   await enregistrerTout();
   ouvrirApp(true);
 }
@@ -518,6 +555,12 @@ async function lancerExemple() {
 /* ---------- Démarrer ---------- */
 async function demarrer() {
   appliquerTheme((await stock.lire("theme")) || "auto");
+  await chargerPartage();
+  preparerPartage();
+  preparerRappels();
+  enregistrerApplication();
+  const invitation = codeInvitationDeLAdresse();
+  $("#b-equipe-accueil").addEventListener("click", () => ouvrirEspace(partage.espace ? "" : "rejoindre"));
   $("#f-import").addEventListener("change", (e) => { const f = Array.from(e.target.files || []); e.target.value = ""; importer(f); });
   $("#b-exemple").addEventListener("click", lancerExemple);
   $("#b-menu").replaceChildren(icone("menu"));
@@ -540,8 +583,17 @@ async function demarrer() {
     if (e.key === "Escape" && carte.outil) carte.choisirOutil("");
   });
   const deja = await chargerTout();
-  if (deja) { ouvrirApp(false); placerManquants(); placerRdvs(); return; }
-  $("#accueil").hidden = false;
-  requestAnimationFrame(accueilScene);
+  if (deja) {
+    ouvrirApp(false);
+    // Connecté à un espace, on laisse d'abord arriver les positions trouvées par les autres.
+    if (partageActif()) setTimeout(placerManquants, 45000); else placerManquants();
+    placerRdvs();
+  } else {
+    $("#accueil").hidden = false;
+    requestAnimationFrame(accueilScene);
+  }
+  if (partageActif()) reprendrePartage();
+  if (invitation) setTimeout(() => ouvrirEspace("rejoindre", invitation), deja ? 400 : 900);
+  repriseRadar();
 }
 demarrer();

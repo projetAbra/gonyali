@@ -1,5 +1,6 @@
 /* L'espace Phoning : des campagnes d'appel tirées de la sélection, réparties entre les appelants, suivies en direct
-   (anneaux : appelés, joints, rendez-vous), et le mode appel, un prospect à la fois, l'issue en un geste. */
+   (anneaux : appelés, joints, rendez-vous), et le mode appel, un prospect à la fois, l'issue en un geste.
+   Avec l'espace d'équipe, chacun voit ce que font les autres et une entreprise en cours d'appel est réservée. */
 
 function rendrePhoning() {
   const v = $("#v-phoning");
@@ -8,41 +9,50 @@ function rendrePhoning() {
   const avecTel = etat.selection.filter((p) => p.tel && !ISSUES_FINALES.includes(etatDe(p).statut)).length;
   ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Phoning"),
     h("p", { class: "aide" }, "Des campagnes tirées de votre sélection sur la carte. Chaque appelant a sa file, les rappels reviennent le bon jour, les rendez-vous partent dans l'agenda.")));
+  const direct_ = blocDirect();
+  if (direct_) v.appendChild(direct_);
+  else v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
+    h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirEspace() }, "Partager")));
   // Les rappels du jour, toutes campagnes confondues.
   const dus = [];
-  etat.campagnes.forEach((c) => fileAppels(c).forEach((p) => { const e = etatDe(p); if (e.statut === "rappeler" && !dus.some((x) => x.p === p)) dus.push({ p, c }); }));
-  if (dus.length) v.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, pluriel(dus.length, "rappel à faire", "rappels à faire") + " aujourd'hui."),
+  etat.campagnes.filter((c) => !c.archivee).forEach((c) => fileAppels(c).forEach((p) => { const e = etatDe(p); if (e.statut === "rappeler" && !dus.some((x) => x.p === p)) dus.push({ p, c }); }));
+  if (dus.length) v.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, pluriel(dus.length, "rappel à faire", "rappels à faire") + " maintenant."),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => modeAppels(dus.map((x) => x.p), { titre: "Rappels du jour", campagnePour: (p) => (dus.find((x) => x.p === p) || {}).c }) }, "Les appeler")));
-  if (!etat.campagnes.length) {
+  const actives = etat.campagnes.filter((c) => !c.archivee), terminees = etat.campagnes.filter((c) => c.archivee);
+  if (!actives.length) {
     ajouter(v, [h("div", { class: "campagne" },
-      h("h3", null, "Votre première campagne"),
+      h("h3", null, terminees.length ? "Une nouvelle campagne" : "Votre première campagne"),
       h("p", { class: "aide" }, "Choisissez des prospects sur la carte (une zone, quelques filtres), puis lancez la campagne : Gonyali répartit la liste entre vos appelants et compte chaque appel."),
       h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("telephone"),
         avecTel ? "Lancer avec " + pluriel(avecTel, "prospect") : "Aucun prospect avec téléphone")))]);
-    return;
+  } else {
+    v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("plus"), "Nouvelle campagne"),
+      h("span", { class: "aide" }, avecTel ? "Avec les " + pluriel(avecTel, "prospect") + " de la sélection qui ont un téléphone." : "La sélection n'a aucun prospect à appeler.")));
+    actives.forEach((c) => v.appendChild(carteCampagne(c)));
   }
-  v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("plus"), "Nouvelle campagne"),
-    h("span", { class: "aide" }, avecTel ? "Avec les " + pluriel(avecTel, "prospect") + " de la sélection qui ont un téléphone." : "La sélection n'a aucun prospect à appeler.")));
-  etat.campagnes.forEach((c) => v.appendChild(carteCampagne(c)));
+  if (terminees.length) v.appendChild(plie("Campagnes terminées", fmt.format(terminees.length), h("div", { style: { display: "grid", gap: "10px" } }, terminees.map(carteCampagne))));
 }
 
 function carteCampagne(c) {
   const s = statsCampagne(c);
   const seg = (n, coul) => (n > 0 ? h("i", { style: { width: (100 * n / Math.max(1, s.total)) + "%", background: "var(" + coul + ")" } }) : null);
-  return h("div", { class: "campagne", "data-campagne": c.id },
-    h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + ", " + pluriel(s.total, "prospect") + (c.appelants.length ? ", " + enListe(c.appelants) : ""))),
+  const moi = partageActif() && monNom() ? bilanDuJour(monNom(), monId()) : null;
+  return h("div", { class: "campagne" + (c.archivee ? " terminee" : ""), "data-campagne": c.id },
+    h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ", " + pluriel(s.total, "prospect") + (c.appelants.length ? ", " + enListe(c.appelants) : ""))),
     h("div", { class: "progres-segments", role: "img", "aria-label": fr(s.appeles + " appelés sur " + s.total + ", dont " + s.rdv + " RDV") },
       seg(s.rdv, "--vert"), seg(s.joints - s.rdv, "--cyan"), seg(s.appeles - s.joints, "--orange")),
     h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.appeles)), " appelés sur " + fmt.format(s.total)),
       h("span", null, h("b", null, fmt.format(s.rdv)), " RDV" + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "")),
-      h("span", null, h("b", null, fmt.format(s.file)), " dans la file")),
+      h("span", null, h("b", null, fmt.format(s.file)), " dans la file"),
+      moi && !c.archivee && c.objectifAppels ? h("span", null, "vous : ", h("b", null, fmt.format(moi.appels)), " appels aujourd'hui sur " + fmt.format(c.objectifAppels)) : null),
     h("div", { class: "actions" },
-      h("button", { class: "btn btn-plein btn-petit", type: "button", disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler"),
+      c.archivee ? null : h("button", { class: "btn btn-plein btn-petit", type: "button", disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler"),
       h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirCampagne(c) }, "Suivi détaillé")));
 }
 
 /* ---------- Lancer une campagne ---------- */
 async function nouvelleCampagne(source, nomDefaut) {
+  if (partageActif()) { try { await actualiserMembres(); } catch (e) { /* la liste connue suffit */ } }
   const tous = (source || etat.selection).filter((p) => !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p));
   const avecTel = tous.filter((p) => p.tel);
   if (!tous.length) { toast("La sélection ne contient aucun prospect à appeler.", "erreur"); return; }
@@ -50,8 +60,27 @@ async function nouvelleCampagne(source, nomDefaut) {
   const lieu = nomDefaut ? nomDefaut + ", " : etat.zone && etat.zone.lieu ? etat.zone.lieu + ", " : "";
   const nom = h("input", { class: "saisie", value: majuscule(lieu + "campagne du " + jour), "aria-label": "Nom de la campagne" });
   const appelants = h("input", { class: "saisie", value: etat.equipe.appelants.join(", "), placeholder: "Prénoms, séparés par des virgules", "aria-label": "Appelants" });
+  const liste = () => appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
+  // Les membres de l'espace d'équipe (ou les appelants connus) s'ajoutent d'un geste.
+  const proposes = membresPossibles();
+  const choixMembres = h("div", { class: "puces" });
+  const dessinerMembres = () => {
+    vider(choixMembres);
+    proposes.forEach((n) => choixMembres.appendChild(puce(n, liste().includes(n), () => {
+      const l = liste();
+      appelants.value = (l.includes(n) ? l.filter((x) => x !== n) : l.concat(n)).join(", ");
+      dessinerMembres();
+    })));
+  };
+  appelants.addEventListener("input", dessinerMembres);
+  dessinerMembres();
   const objectif = h("input", { class: "saisie", type: "number", min: 0, step: 1, value: Math.max(1, Math.round(avecTel.length * .06)), "aria-label": "Objectif de rendez-vous" });
+  const parJour = h("input", { class: "saisie", type: "number", min: 0, step: 5, value: 0, "aria-label": "Appels par jour et par appelant" });
   const seulTel = h("input", { type: "checkbox", checked: true });
+  // Les prospects déjà dans une autre campagne en cours : on les écarte, sauf avis contraire.
+  const ailleurs = (p) => etat.campagnes.some((c) => !c.archivee && ensembleCampagne(c).has(p.id));
+  const doublons = tous.filter(ailleurs);
+  const ecarter = h("input", { type: "checkbox", checked: true });
   let facon = "secteur";
   const choixFacon = h("div", { class: "puces" });
   const explication = h("p", { class: "aide" });
@@ -61,23 +90,29 @@ async function nouvelleCampagne(source, nomDefaut) {
       choixFacon.appendChild(puce(t, facon === k, () => { facon = k; dessinerFacon(); })));
     explication.textContent = fr({ secteur: "Chaque appelant reçoit une zone d'un seul tenant : il connaît vite son terrain.",
       equilibre: "Les prospects sont distribués à tour de rôle, des mieux notés aux moins bien notés : chacun a ses chances.",
-      partagee: "Tout le monde pioche dans la même file, dans l'ordre des priorités." }[facon]);
+      partagee: "Tout le monde pioche dans la même file, dans l'ordre des priorités" + (partageActif() ? " ; une entreprise en cours d'appel est réservée à son appelant." : ".") }[facon]);
   };
   dessinerFacon();
-  const liste = () => appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
+  const script = h("textarea", { class: "saisie", rows: 4, "aria-label": "Script d'appel", placeholder: "Le fil de l'appel. {prenom}, {entreprise}, {dirigeant} et {ville} se remplacent tout seuls." });
+  const questions = editeurQuestions([]);
+  const retenus = () => (seulTel.checked ? avecTel : tous).filter((p) => !(ecarter.checked && ailleurs(p)));
   const choix = await dialogue("Lancer une campagne", h("div", { style: { display: "grid", gap: "14px" } },
     h("p", { class: "aide" }, pluriel(tous.length, "prospect à appeler", "prospects à appeler") + " dans la sélection, dont " + fmt.format(avecTel.length) + " avec un téléphone. Les rendez-vous déjà pris, les refus et les clients sont écartés."),
     h("label", { class: "champ" }, h("span", null, "Nom"), nom),
-    h("label", { class: "champ" }, h("span", null, "Appelants"), appelants),
+    h("div", { class: "champ" }, h("span", null, "Appelants"), appelants, proposes.length ? choixMembres : null),
     h("div", { class: "champ" }, h("span", null, "Répartition"), choixFacon, explication),
-    h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif)),
-    h("label", { class: "ligne", style: { padding: "0" } }, seulTel, h("span", null, "Seulement les prospects qui ont un téléphone"))),
+    h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif), h("label", { class: "champ" }, h("span", null, "Appels par jour et par appelant"), parJour)),
+    h("label", { class: "ligne", style: { padding: "0" } }, seulTel, h("span", null, "Seulement les prospects qui ont un téléphone")),
+    doublons.length ? h("label", { class: "ligne", style: { padding: "0" } }, ecarter, h("span", null, "Écarter les " + pluriel(doublons.length, "prospect", "prospects") + " déjà dans une autre campagne en cours")) : null,
+    h("details", { class: "bloc" }, h("summary", { class: "titre-section", style: { cursor: "pointer", listStyle: "revert" } }, "Script et questions de qualification (facultatif)"),
+      h("div", { style: { display: "grid", gap: "10px", marginTop: "8px" } }, blocModeles(script, questions), script, h("span", { class: "titre-section", style: { padding: "0" } }, "Questions"), questions.el))),
     [{ texte: "Annuler", valeur: false }, { texte: "Lancer la campagne", valeur: true, classe: "btn-plein",
-      verifier: () => !nom.value.trim() ? "Donnez un nom à la campagne." : !(seulTel.checked ? avecTel : tous).length ? "Aucun prospect avec téléphone dans la sélection." : null }]);
+      verifier: () => !nom.value.trim() ? "Donnez un nom à la campagne." : !retenus().length ? (seulTel.checked ? "Aucun prospect avec téléphone à appeler dans la sélection." : "Aucun prospect à appeler.") : null }]);
   if (!choix) return;
-  const prospects = seulTel.checked ? avecTel : tous;
+  const prospects = retenus();
   const qui = liste();
-  const c = creerCampagne({ nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), appelants: qui, facon: qui.length > 1 ? facon : "partagee", prospects, description: source ? "Secteur " + (nomDefaut || "") + "." : descriptionSelection() });
+  const c = creerCampagne({ nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui, facon: qui.length > 1 ? facon : "partagee", prospects,
+    description: source ? "Secteur " + (nomDefaut || "") + "." : descriptionSelection(), script: script.value.trim(), questions: questions.valeur() });
   const parAppelant = qui.length > 1 && facon !== "partagee" ? qui.map((a) => a + " " + fmt.format(idsDe(c, a).length)).join(", ") : "";
   toast("Campagne lancée : " + pluriel(prospects.length, "prospect") + (parAppelant ? " (" + parAppelant + ")" : "") + ".");
   montrerOnglet("phoning");
@@ -109,7 +144,7 @@ function ouvrirCampagne(c) {
     const pct = (a, b) => (b ? fmtPct.format(a / b) : "0 %");
     const r = anneauxSvg([[s.total ? s.appeles / s.total : 0, "--bleu"], [s.appeles ? s.joints / s.appeles : 0, "--cyan"], [c.objectif ? s.rdv / c.objectif : (s.joints ? s.rdv / s.joints : 0), "--vert"]]);
     ajouter(el, [
-      h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
+      h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
       h("div", { class: "anneaux-bloc" }, r.svg, h("div", { class: "kpi" },
         h("div", null, h("b", null, h("i", { style: { background: "var(--bleu)" } }), fmt.format(s.appeles) + " sur " + fmt.format(s.total)), h("span", null, "appelés, " + pct(s.appeles, s.total))),
         h("div", null, h("b", null, h("i", { style: { background: "var(--cyan)" } }), fmt.format(s.joints)), h("span", null, "joints, " + pct(s.joints, s.appeles) + " des appelés")),
@@ -119,20 +154,26 @@ function ouvrirCampagne(c) {
     ]);
     if (c.appelants.length) {
       el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Appelants"), h("div", { class: "groupe-liste" }, c.appelants.map((a) => {
-        const x = statsCampagne(c, a);
-        return h("div", { class: "ligne" }, h("span", { style: { display: "grid", placeItems: "center", width: "32px", height: "32px", borderRadius: "50%", background: "var(--remplissage)", fontWeight: 700, fontSize: "14px", flex: "none" } }, a.charAt(0).toUpperCase()),
-          h("span", { style: { display: "grid" } }, h("b", { style: { fontWeight: 600 } }, a), h("span", { class: "aide" }, fmt.format(x.file) + " dans la file, " + fmt.format(x.appeles) + " appelés, " + pluriel(x.rdv, "RDV", "RDV"))),
-          h("span", { class: "fin" }, h("button", { class: "btn btn-petit", type: "button", disabled: !x.file || null, onclick: () => modeAppels(fileAppels(c, a), { campagne: c, appelant: a }) }, icone("telephone"), "Appeler")));
+        const x = statsCampagne(c, a), j = bilanDuJour(a);
+        return h("div", { class: "ligne" }, h("span", { class: "avatar" + (partage.membres.some((m) => m.nom === a && enLigne(m)) ? " en-ligne" : "") }, initiale(a)),
+          h("span", { style: { display: "grid" } }, h("b", { style: { fontWeight: 600 } }, a), h("span", { class: "aide" }, fmt.format(x.file) + " dans la file, " + fmt.format(x.appeles) + " appelés, " + pluriel(x.rdv, "RDV", "RDV")),
+            h("span", { class: "aide" }, "Aujourd'hui : " + pluriel(j.appels, "appel") + (c.objectifAppels ? " sur " + fmt.format(c.objectifAppels) : "") + ", " + pluriel(j.rdv, "RDV", "RDV"))),
+          h("span", { class: "fin" }, c.archivee ? null : h("button", { class: "btn btn-petit", type: "button", disabled: !x.file || null, onclick: () => modeAppels(fileAppels(c, a), { campagne: c, appelant: a }) }, icone("telephone"), "Appeler")));
       }))));
     }
     const file = fileAppels(c).slice(0, 8);
-    if (file.length) el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Prochains appels"), h("div", { class: "groupe-liste" }, file.map(rangDe))));
+    if (file.length && !c.archivee) el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Prochains appels"), h("div", { class: "groupe-liste" }, file.map(rangDe))));
+    el.appendChild(blocHeures(tousLesAppels((a) => a.campagne === c.id), "Les meilleures heures pour cette campagne"));
+    if (c.script || (c.questions && c.questions.length)) el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Script et qualification"),
+      h("p", { class: "aide" }, [c.script ? "un script d'appel" : "", c.questions && c.questions.length ? pluriel(c.questions.length, "question", "questions") + " : " + c.questions.map((q) => q.texte).join(", ") : ""].filter(Boolean).join(" ; ") + ".")));
     el.appendChild(h("div", { class: "actions" },
-      h("button", { class: "btn btn-plein", type: "button", disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler"),
+      c.archivee ? null : h("button", { class: "btn btn-plein", type: "button", disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler"),
+      h("button", { class: "btn", type: "button", onclick: () => modifierCampagne(c) }, "Modifier"),
       h("button", { class: "btn", type: "button", onclick: () => { etat.filtres.campagne = c.id; recalculer(); montrerOnglet("prospects"); carte.cadrer(c.ids.map((id) => etat.parId.get(id)).filter(Boolean)); } }, icone("carte"), "Sur la carte"),
       h("button", { class: "btn", type: "button", onclick: () => exporterCampagne(c) }, icone("exporter"), "Exporter"),
+      h("button", { class: "btn", type: "button", onclick: () => { majCampagne(c, { archivee: !c.archivee }); toast(c.archivee ? "Campagne terminée : elle passe dans « Campagnes terminées »." : "Campagne reprise."); } }, c.archivee ? "Reprendre" : "Terminer"),
       h("button", { class: "btn btn-danger", type: "button", onclick: async () => {
-        const ok = await dialogue("Supprimer la campagne ?", h("p", null, "Les prospects gardent leurs statuts, notes et rendez-vous ; seuls la campagne et son suivi disparaissent."),
+        const ok = await dialogue("Supprimer la campagne ?", h("p", null, "Les prospects gardent leurs statuts, notes et rendez-vous ; seuls la campagne et son suivi disparaissent" + (partageActif() ? ", pour toute l'équipe." : ".")),
           [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
         if (!ok) return;
         supprimerCampagne(c); fermerSousVue(); toast("Campagne supprimée.");
@@ -142,46 +183,80 @@ function ouvrirCampagne(c) {
 }
 async function appelerCampagne(c) {
   let appelant = "";
-  if (c.facon !== "partagee" && c.appelants.length > 1) {
+  const moi = partageActif() ? monNom() : "";
+  if (c.facon !== "partagee" && c.appelants.length > 1 && moi && c.appelants.includes(moi)) appelant = moi;
+  else if (c.facon !== "partagee" && c.appelants.length > 1) {
     appelant = await dialogue("Qui appelle ?", h("p", { class: "aide" }, "Chaque appelant a sa propre liste dans cette campagne."),
       [{ texte: "Annuler", valeur: null }].concat(c.appelants.map((a) => ({ texte: a + " (" + fileAppels(c, a).length + ")", valeur: a, classe: "btn-plein" }))));
     if (!appelant) return;
   } else if (c.appelants.length === 1) appelant = c.appelants[0];
   const file = fileAppels(c, appelant);
-  if (!file.length) { toast("Plus personne à appeler dans cette liste pour aujourd'hui."); return; }
+  if (!file.length) { toast("Plus personne à appeler dans cette liste pour l'instant."); return; }
   modeAppels(file, { campagne: c, appelant });
 }
 
 /* ---------- Le mode appel ---------- */
+let appelsEnCours = null;
 function modeAppels(liste, ctx) {
   ctx = ctx || {};
   const file = liste.slice();
   const bilan = { appels: 0 };
+  const debut = new Date().toISOString();
   let i = 0;
   const zone = $("#appels");
   const campagneDe_ = (p) => ctx.campagne || (ctx.campagnePour ? ctx.campagnePour(p) : null) || campagneDuProspect(p);
-  const fermer = () => { document.removeEventListener("keydown", clavier); anim.sortie(zone).then(() => { zone.hidden = true; vider(zone); }); recalculer("etat"); };
+  // Déjà pris par quelqu'un d'autre pendant la séance : en cours d'appel, ou appelé depuis.
+  const dejaPris = (p) => {
+    const v = verrouDe(p.id);
+    if (v) return v.nom + " l'appelle en ce moment";
+    const der = (etatDe(p).appels || []).slice(-1)[0];
+    if (der && der.le > debut && der.uid !== monId() && (der.uid || der.par !== appelantActuel(ctx.appelant))) return (der.par || "Quelqu'un") + " vient de l'appeler (" + statutDe(der.issue).nom.toLowerCase() + ")";
+    return "";
+  };
+  const fermer = () => {
+    document.removeEventListener("keydown", clavier);
+    liberer();
+    appelsEnCours = null;
+    anim.sortie(zone).then(() => { zone.hidden = true; vider(zone); });
+    recalculer("etat");
+  };
   const enregistrer = async (statut) => {
     const p = file[i];
     if (!p) return;
     const c = campagneDe_(p);
-    const contexte = { campagne: c ? c.id : "", par: ctx.appelant || (c ? c.attribution[p.id] || "" : ""), note: ($("#appel-note") || {}).value, rappel: ($("#appel-rappel") || {}).value };
+    const contexte = { campagne: c ? c.id : "", par: ctx.appelant || (c ? c.attribution[p.id] || "" : ""), note: ($("#appel-note") || {}).value,
+      rappel: ($("#appel-rappel") || {}).value, rappelHeure: ($("#appel-rappel-heure") || {}).value || "" };
     if (contexte.note !== undefined) contexte.note = contexte.note.trim();
     if (statut === "rdv") {
       const ok = await ouvrirPriseRdv(p, contexte);
       if (!ok) return;
-    } else noterAppel(p, statut, contexte);
+    } else {
+      if (statut === "rappeler" && contexte.rappelHeure) demanderNotifications();
+      const annuler = noterAppel(p, statut, contexte), ici = i;
+      toast(statutDe(statut).nom + " : " + nomAffiche(p) + ".", null, { texte: "Annuler", fn: () => {
+        annuler();
+        bilan.appels--; bilan[statut]--;
+        if (appelsEnCours && !zone.hidden) { i = ici; rendre(-1); }
+      } });
+    }
     bilan.appels++; bilan[statut] = (bilan[statut] || 0) + 1;
     suivant(1);
   };
   const suivant = (sens) => {
     const carteAppel = $(".appel", zone);
-    const aller = () => { i = Math.max(0, Math.min(file.length, i + sens)); rendre(sens); };
+    const aller = () => {
+      i = Math.max(0, Math.min(file.length, i + sens));
+      // En avançant, on saute ce que d'autres ont pris entre-temps.
+      const sautes = [];
+      while (sens > 0 && file[i] && dejaPris(file[i])) { sautes.push(nomAffiche(file[i])); i++; }
+      if (sautes.length) toast(sautes.length === 1 ? sautes[0] + " est déjà pris par l'équipe : au suivant." : pluriel(sautes.length, "entreprise déjà prise", "entreprises déjà prises") + " par l'équipe : au suivant.");
+      rendre(sens);
+    };
     if (carteAppel) anim.sortie(carteAppel, { x: sens > 0 ? -24 : 24 }).then(aller); else aller();
   };
   function clavier(e) {
     if (!$("#dialogue").hidden) return;
-    if (e.target.matches("textarea, input")) return;
+    if (e.target.matches("textarea, input, select")) return;
     const touches = { "1": "injoignable", "2": "rappeler", "3": "rdv", "4": "refus", "5": "opposition" };
     if (touches[e.key] && file[i]) { e.preventDefault(); enregistrer(touches[e.key]); }
     else if (e.key === "ArrowRight") { e.preventDefault(); suivant(1); }
@@ -189,42 +264,63 @@ function modeAppels(liste, ctx) {
     else if (e.key === "Escape") { e.preventDefault(); fermer(); }
   }
   const titre = ctx.campagne ? ctx.campagne.nom + (ctx.appelant ? ", liste de " + ctx.appelant : "") : (ctx.titre || "Appels");
+  const objectifJour = ctx.campagne ? ctx.campagne.objectifAppels || 0 : 0;
+  function texteJour() {
+    const j = bilanDuJour(appelantActuel(ctx.appelant), partageActif() ? monId() : "");
+    return "Aujourd'hui : " + pluriel(j.appels, "appel") + (objectifJour ? " sur " + fmt.format(objectifJour) : "") + ", " + pluriel(j.rdv, "RDV", "RDV");
+  }
+  function alerteDe(p) {
+    const x = dejaPris(p);
+    return x ? h("div", { class: "alerte rouge", id: "appel-alerte" }, icone("verrou"), h("p", null, x + "."), h("button", { class: "btn btn-petit", type: "button", onclick: () => suivant(1) }, "Passer à la suivante"))
+      : h("div", { id: "appel-alerte", hidden: true });
+  }
   function rendre(sens) {
     vider(zone);
     const p = file[i];
+    if (p) verrouiller(p); else liberer();
     const prog = h("div", { class: "progression" }, h("i", { style: { transform: "scaleX(" + (file.length ? Math.min(1, i / file.length) : 1) + ")" } }));
     ajouter(zone, h("div", { class: "appels-haut" }, h("span", { class: "marque" }, logoSvg()),
-      h("div", { style: { display: "grid", minWidth: "0" } }, h("p", null, p ? "Appel " + fmt.format(i + 1) + " sur " + fmt.format(file.length) : "Liste terminée"), h("span", { class: "aide", style: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, titre)),
+      h("div", { style: { display: "grid", minWidth: "0" } }, h("p", null, p ? "Appel " + fmt.format(i + 1) + " sur " + fmt.format(file.length) : "Liste terminée"),
+        h("span", { class: "aide", style: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, titre),
+        h("span", { class: "aide", id: "appel-jour" }, texteJour())),
       prog, h("button", { class: "btn btn-petit", type: "button", onclick: fermer }, "Quitter")));
     const corps = h("div", { class: "appels-corps" });
     zone.appendChild(corps);
     if (!p) {
       const t = [["rdv", "rendez-vous"], ["rappeler", "à rappeler"], ["injoignable", "pas joignables"], ["refus", "pas intéressés"], ["opposition", "ne plus appeler"]]
-        .filter(([k]) => bilan[k]).map(([k, mot]) => fmt.format(bilan[k]) + " " + mot);
+        .filter(([k]) => bilan[k] > 0).map(([k, mot]) => fmt.format(bilan[k]) + " " + mot);
       corps.appendChild(h("div", { class: "appel" }, h("h2", null, "Liste terminée."),
         h("p", { class: "chapo", style: { fontSize: "19px", color: "var(--texte-2)" } }, bilan.appels ? pluriel(bilan.appels, "appel noté", "appels notés") + " : " + enListe(t) + "." : "Aucun appel noté."),
+        h("p", { class: "aide" }, texteJour() + "."),
         h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: fermer }, "Revenir"))));
       return;
     }
     const e = etatDe(p), c = campagneDe_(p);
     const essais = c ? appelsDans(e, c).length : (e.appels || []).length;
-    const note = h("textarea", { class: "saisie", id: "appel-note", placeholder: "Une note sur cet appel" }); note.value = e.note || "";
-    const rappel = h("input", { class: "saisie", id: "appel-rappel", type: "date", value: e.rappel || ajouterJours(aujourdhui(), 1), "aria-label": "Rappeler le" });
+    const note = h("textarea", { class: "saisie", id: "appel-note", placeholder: "Une note sur cet appel", "aria-label": "Note de l'appel" }); note.value = e.note || "";
+    const rappel = h("input", { class: "saisie", id: "appel-rappel", type: "date", value: e.rappel && e.rappel >= aujourdhui() ? e.rappel : ajouterJours(aujourdhui(), 1), min: aujourdhui(), "aria-label": "Rappeler le" });
+    const rappelHeure = h("input", { class: "saisie", id: "appel-rappel-heure", type: "time", step: 300, value: e.rappelHeure || "", "aria-label": "Rappeler à (heure, facultatif)" });
     const bouton = (statut, texte, touche) => h("button", { class: "btn", type: "button", "data-issue": statut, onclick: () => enregistrer(statut) },
       h("i", { style: { background: "var(" + statutDe(statut).var + ")" } }), texte, touche ? h("kbd", null, touche) : null);
+    const dernier = (e.appels || []).slice(-1)[0];
     const carteAppel = h("div", { class: "appel" },
+      alerteDe(p),
       h("div", { style: { display: "grid", gap: "6px" } }, h("p", { class: "aide" }, [p.activite, p.ville, p.creation ? (p.aVenir ? "démarre en " : "créée en ") + moisTexte(p.creation) : ""].filter(Boolean).join(", ")),
         h("h2", null, nomAffiche(p)),
         p.dirigeant ? h("p", { class: "aide", style: { fontSize: "16px" } }, "Dirigeant : " + p.dirigeant + (p.qualite ? ", " + p.qualite.toLowerCase() : "")) : null,
-        essais || e.statut === "rappeler" ? h("div", { class: "actions" }, e.statut ? pastilleStatut(e.statut) : null, essais ? h("span", { class: "aide" }, "Essai n° " + (essais + 1)) : null,
-          e.statut === "rappeler" && e.rappel ? h("span", { class: "aide" }, "rappel prévu le " + dateTexte(e.rappel)) : null) : null),
-      p.tel ? h("a", { class: "btn btn-plein tel", href: "tel:" + p.tel.replace(/\s/g, "") }, icone("telephone"), p.tel)
-        : h("a", { class: "btn tel", href: "https://www.google.com/search?q=" + encodeURIComponent(p.nom + " " + (p.ville || "") + " téléphone"), target: "_blank", rel: "noopener" }, icone("recherche"), "Chercher le numéro"),
-      h("div", { class: "actions" }, p.mail ? h("a", { class: "btn btn-petit", href: "mailto:" + p.mail }, icone("mail"), p.mail) : null, p.site ? h("a", { class: "btn btn-petit", href: p.site, target: "_blank", rel: "noopener" }, icone("site"), "Site") : null,
+        essais || e.statut === "rappeler" || dernier ? h("div", { class: "actions" }, e.statut ? pastilleStatut(e.statut) : null, essais ? h("span", { class: "aide" }, "Essai n° " + (essais + 1)) : null,
+          e.statut === "rappeler" && e.rappel ? h("span", { class: "aide" }, "rappel prévu le " + dateTexte(e.rappel) + (e.rappelHeure ? " à " + heureTexte(minutesDe(e.rappelHeure)) : "")) : null,
+          dernier ? h("span", { class: "aide" }, "dernier appel " + ilYa(Date.parse(dernier.le)) + (dernier.par ? " par " + dernier.par : "")) : null) : null),
+      blocCoordonnees(p, { grand: true }),
+      h("div", { class: "actions" }, p.site ? h("a", { class: "btn btn-petit", href: /^https?:/i.test(p.site) ? p.site : "https://" + p.site, target: "_blank", rel: "noopener" }, icone("site"), "Site") : null,
         p.siren ? h("a", { class: "btn btn-petit", href: "https://annuaire-entreprises.data.gouv.fr/entreprise/" + p.siren, target: "_blank", rel: "noopener" }, icone("fiche"), "Annuaire") : null),
       p.raisons.length ? h("p", { class: "aide" }, "Priorité " + p.niveau + " : " + p.raisons.join(", ") + ".") : null,
+      blocScript(p, c, appelantActuel(ctx.appelant)),
+      blocQualification(p, c),
+      blocReponsesAutres(e, c),
       note,
-      h("div", { class: "issues" }, bouton("injoignable", "Pas joignable", "1"), h("div", { style: { display: "grid", gap: "6px" } }, bouton("rappeler", "À rappeler", "2"), rappel),
+      h("div", { class: "rappel-ligne" }, h("span", null, "À rappeler le"), h("div", { class: "rappel-quand" }, rappel, rappelHeure)),
+      h("div", { class: "issues" }, bouton("injoignable", "Pas joignable", "1"), bouton("rappeler", "À rappeler", "2"),
         bouton("rdv", "RDV pris", "3"), bouton("refus", "Pas intéressé", "4"), bouton("opposition", "Ne plus appeler", "5")),
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", disabled: i === 0 || null, onclick: () => suivant(-1) }, "Précédent"),
         h("button", { class: "btn", type: "button", onclick: () => suivant(1) }, "Passer sans noter")),
@@ -232,8 +328,20 @@ function modeAppels(liste, ctx) {
     corps.appendChild(carteAppel);
     if (sens) anim.entree(carteAppel, { x: sens > 0 ? 24 : -24 });
   }
+  appelsEnCours = { courant: () => file[i], alerte: () => { const p = file[i], a = $("#appel-alerte", zone); if (p && a) a.replaceWith(alerteDe(p)); const j = $("#appel-jour", zone); if (j) j.textContent = fr(texteJour()); } };
   zone.hidden = false;
+  while (file[i] && dejaPris(file[i])) i++;
   rendre(0);
   anim.entree(zone);
   document.addEventListener("keydown", clavier);
 }
+// Les réponses déjà notées par d'autres sur une autre campagne : visibles pendant l'appel.
+function blocReponsesAutres(e, c) {
+  if (!e.qualif) return null;
+  const ids = new Set(((c && c.questions) || []).map((q, i) => idQuestion(q, i)));
+  const autres = Object.keys(e.qualif).filter((k) => !ids.has(k) && e.qualif[k] && e.qualif[k].r).map((k) => e.qualif[k]);
+  if (!autres.length) return null;
+  return h("p", { class: "aide" }, "Déjà noté : " + autres.map((x) => x.q + " : " + x.r).join(" ; ") + ".");
+}
+// Après une réception de l'espace d'équipe : l'entreprise affichée a-t-elle été prise par quelqu'un ?
+function rafraichirAppels() { if (appelsEnCours && !$("#appels").hidden) appelsEnCours.alerte(); }

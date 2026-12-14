@@ -24,6 +24,8 @@ const anim = {
     o = o || {};
     if (!el) return Promise.resolve();
     if (!G) { el.style.opacity = ""; return Promise.resolve(); }
+    // Une entrée remplace la sortie en cours du même élément (un dialogue qui en suit un autre).
+    G.killTweensOf(el);
     const de = { opacity: 0 };
     if (!REDUIT) { if (o.y) de.y = o.y; if (o.x) de.x = o.x; if (o.echelle) de.scale = o.echelle; }
     return new Promise((ok) => G.fromTo(el, de, { opacity: 1, x: 0, y: 0, scale: 1, duration: REDUIT ? .12 : (o.duree || D.base), ease: EASE_OUT, clearProps: "transform,opacity", onComplete: ok }));

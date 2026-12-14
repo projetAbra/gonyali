@@ -201,20 +201,39 @@ function trier(l) {
 const enregistrerEtats = plusTard(() => stock.ecrire("etats", etat.etats), 300);
 function changerEtat(p, champs) {
   const e = Object.assign({}, etat.etats[p.id] || {}, champs, { maj: new Date().toISOString() });
-  if (!e.statut && !e.note && !e.rappel && !e.groupe && !(e.appels && e.appels.length)) delete etat.etats[p.id];
-  else etat.etats[p.id] = e;
+  Object.keys(e).forEach((k) => { if (e[k] === undefined) delete e[k]; });
+  rangerEtat(p.id, e);
   enregistrerEtats();
+  partageNoter("etat", p.id, Object.keys(champs).filter((k) => CHAMPS_ETAT.includes(k)).concat("maj"));
   recalculer("etat");
 }
+// Un rappel est dû : le jour est passé, ou c'est aujourd'hui et l'heure prévue arrive (dix minutes avant).
+function rappelDu(e) {
+  const auj = aujourdhui();
+  if (!e.rappel || e.rappel < auj) return true;
+  if (e.rappel > auj) return false;
+  return !e.rappelHeure || minutesDe(e.rappelHeure) <= maintenantMinutes() + 10;
+}
+// Qui appelle : le membre connecté à l'espace d'équipe, sinon l'appelant de la liste.
+function appelantActuel(parDefaut) { return (partageActif() && monNom()) || parDefaut || ""; }
 // Un appel passé : son issue devient le statut, et il s'inscrit au journal (avec la campagne et l'appelant).
+// Renvoie de quoi l'annuler : l'appel sort du journal et la fiche reprend son état d'avant.
 function noterAppel(p, issue, ctx) {
   ctx = ctx || {};
-  const e = etatDe(p);
-  const appels = (e.appels || []).slice(-29);
-  appels.push({ le: new Date().toISOString(), issue: issue, par: ctx.par || "", campagne: ctx.campagne || "" });
-  const champs = { statut: issue, appels: appels, rappel: issue === "rappeler" ? (ctx.rappel || ajouterJours(aujourdhui(), 1)) : "" };
+  const avant = Object.assign({}, etatDe(p));
+  const a = { id: nouvelId("a"), le: new Date().toISOString(), issue: issue, par: appelantActuel(ctx.par), uid: monId(), campagne: ctx.campagne || "" };
+  const appels = (avant.appels || []).slice(-59).concat([a]);
+  const champs = { statut: issue, appels: appels, rappel: issue === "rappeler" ? (ctx.rappel || ajouterJours(aujourdhui(), 1)) : "",
+    rappelHeure: issue === "rappeler" ? (ctx.rappelHeure || "") : "" };
   if (ctx.note !== undefined) champs.note = ctx.note;
+  partageNoterAppel(p.id, a);
   changerEtat(p, champs);
+  return () => {
+    partageNoterAppel(p.id, a, true);
+    const retour = { statut: avant.statut || "", rappel: avant.rappel || "", rappelHeure: avant.rappelHeure || "", appels: (etatDe(p).appels || []).filter((x) => x.id !== a.id) };
+    if (ctx.note !== undefined) retour.note = avant.note || "";
+    changerEtat(p, retour);
+  };
 }
 
 /* ---------- Les campagnes de phoning ---------- */
@@ -236,7 +255,6 @@ function statsCampagne(c, appelant) {
   const ids = idsDe(c, appelant);
   const s = { total: 0, appeles: 0, joints: 0, rdv: 0, tentatives: 0, injoignables: 0, rappels: 0, refus: 0, file: 0, rappelsDus: 0 };
   const parAppelant = appelant && c.facon === "partagee";
-  const auj = aujourdhui();
   for (const id of ids) {
     const p = etat.parId.get(id);
     if (!p) continue;
@@ -253,7 +271,7 @@ function statsCampagne(c, appelant) {
       if (der === "injoignable") s.injoignables++;
       if (der === "refus" || der === "opposition") s.refus++;
     }
-    if (e.statut === "rappeler") { s.rappels++; if (!e.rappel || e.rappel <= auj) s.rappelsDus++; }
+    if (e.statut === "rappeler") { s.rappels++; if (rappelDu(e)) s.rappelsDus++; }
   }
   s.file = fileAppels(c, appelant).length;
   return s;
@@ -267,14 +285,14 @@ function fileAppels(c, appelant) {
     const p = etat.parId.get(id);
     if (!p || exclu(p)) continue;
     const e = etat.etats[id] || {};
-    if (ISSUES_FINALES.includes(e.statut)) continue;
-    if (e.statut === "rappeler") { if (!e.rappel || e.rappel <= auj) rappels.push(p); continue; }
+    if (ISSUES_FINALES.includes(e.statut) || verrouDe(id)) continue;
+    if (e.statut === "rappeler") { if (rappelDu(e)) rappels.push(p); continue; }
     const a = appelsDans(e, c);
     if (!a.length) { neufs.push(p); continue; }
     const der = a[a.length - 1];
     if (der.issue === "injoignable" && a.length < 3 && isoLocal(new Date(der.le)) < auj) relances.push(p);
   }
-  rappels.sort((x, y) => (etatDe(x).rappel || "").localeCompare(etatDe(y).rappel || "") || y.score - x.score);
+  rappels.sort((x, y) => ((etatDe(x).rappel || "") + (etatDe(x).rappelHeure || "")).localeCompare((etatDe(y).rappel || "") + (etatDe(y).rappelHeure || "")) || y.score - x.score);
   neufs.sort((x, y) => y.score - x.score);
   relances.sort((x, y) => appelsDans(etatDe(x), c).length - appelsDans(etatDe(y), c).length || y.score - x.score);
   return rappels.concat(neufs, relances);
@@ -298,17 +316,30 @@ function repartir(prospects, appelants, facon) {
 }
 function creerCampagne(o) {
   const c = { id: nouvelId("c"), nom: o.nom, creeLe: new Date().toISOString(), objectif: o.objectif || 0, appelants: o.appelants.slice(), facon: o.facon,
-    ids: o.prospects.map((p) => p.id), attribution: repartir(o.prospects, o.appelants, o.facon), description: o.description || "" };
+    ids: o.prospects.map((p) => p.id), attribution: repartir(o.prospects, o.appelants, o.facon), description: o.description || "",
+    script: o.script || "", questions: o.questions || [], objectifAppels: o.objectifAppels || 0, creePar: monNom(), maj: new Date().toISOString() };
   etat.campagnes.unshift(c);
+  const avant = etat.equipe.appelants.length;
   o.appelants.forEach((a) => { if (!etat.equipe.appelants.includes(a)) etat.equipe.appelants.push(a); });
+  if (etat.equipe.appelants.length !== avant) partageNoter("equipe", "appelants");
+  partageNoter("campagne", c.id);
   enregistrerCampagnes();
   enregistrerAgenda();
   recalculer("campagnes");
   return c;
 }
+// Changer une campagne : ses champs partent à l'équipe.
+function majCampagne(c, champs) {
+  Object.assign(c, champs, { maj: new Date().toISOString() });
+  idsCampagne.delete(c.id);
+  partageNoter("campagne", c.id, Object.keys(champs).concat("maj"));
+  enregistrerCampagnes();
+  recalculer("campagnes");
+}
 function supprimerCampagne(c) {
   etat.campagnes = etat.campagnes.filter((x) => x !== c);
   if (etat.filtres.campagne === c.id) etat.filtres.campagne = "";
+  partageSupprimer("campagne", c.id);
   enregistrerCampagnes();
   recalculer("campagnes");
 }
@@ -320,7 +351,11 @@ function commercialParNom(nom, creer) {
   const n = normaliser(nom);
   if (!n) return null;
   let c = etat.equipe.commerciaux.find((x) => normaliser(x.nom) === n);
-  if (!c && creer) { c = { id: nouvelId("v"), nom: majuscule(String(nom).trim()), agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30" }; etat.equipe.commerciaux.push(c); }
+  if (!c && creer) {
+    c = { id: nouvelId("v"), nom: majuscule(String(nom).trim()), agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30", maj: new Date().toISOString() };
+    etat.equipe.commerciaux.push(c);
+    partageNoter("commercial", c.id);
+  }
   return c;
 }
 /* Les lieux d'un commercial : son agence et son domicile. Chaque journée part de l'un et rentre à l'un des deux ;
@@ -345,6 +380,7 @@ function lieuxJournee(c, date) {
 function changerJournee(c, date, champs) {
   const k = c.id + "|" + date;
   etat.journees[k] = Object.assign({}, etat.journees[k] || {}, champs);
+  partageNoter("journee", k);
   enregistrerAgenda();
   recalculer("agenda");
 }
@@ -367,20 +403,28 @@ function rdvsDu(commercialId, date) {
 }
 function rdvsAVenir(commercialId) {
   const auj = aujourdhui();
-  return etat.rdvs.filter((r) => r.date >= auj && r.statut === "prevu" && (!commercialId || r.commercial === commercialId)).sort(triRdv);
+  return etat.rdvs.filter((r) => r.date >= auj && r.statut === "prevu" && r.type !== "occupe" && (!commercialId || r.commercial === commercialId)).sort(triRdv);
 }
 function rdvsDuProspect(p) { return etat.rdvs.filter((r) => r.prospectId === p.id && r.statut !== "annule").sort(triRdv); }
 function ajouterRdv(r) {
   r.id = r.id || nouvelId("r");
   r.statut = r.statut || "prevu";
   r.creeLe = r.creeLe || new Date().toISOString();
+  r.maj = new Date().toISOString();
+  if (r.prisPar === undefined) r.prisPar = monNom();
   etat.rdvs.push(r);
+  partageNoter("rdv", r.id);
   enregistrerAgenda();
   recalculer("agenda");
   return r;
 }
-function majRdv(r, champs) { Object.assign(r, champs); enregistrerAgenda(); recalculer("agenda"); }
-function supprimerRdv(r) { etat.rdvs = etat.rdvs.filter((x) => x !== r); enregistrerAgenda(); recalculer("agenda"); }
+function majRdv(r, champs) {
+  Object.assign(r, champs, { maj: new Date().toISOString() });
+  partageNoter("rdv", r.id, Object.keys(champs).concat("maj"));
+  enregistrerAgenda();
+  recalculer("agenda");
+}
+function supprimerRdv(r) { etat.rdvs = etat.rdvs.filter((x) => x !== r); partageSupprimer("rdv", r.id); enregistrerAgenda(); recalculer("agenda"); }
 // Le prospect d'un rendez-vous importé : par SIRET, SIREN, ou nom et code postal.
 function prospectDuRdv(r) {
   if (r.siret && r.siret.length === 14) { const p = etat.parId.get(r.siret) || etat.prospects.find((x) => x.siret === r.siret); if (p) return p; }
@@ -394,17 +438,23 @@ function prospectDuRdv(r) {
 const CHAMPS_TEXTE = ["enseigne", "siren", "siret", "tel", "mail", "site", "source", "creation", "activite", "naf", "effectif", "dirigeant", "qualite", "adresse", "cp", "ville", "insee", "signes", "tempsRoute"];
 function fusionner(nouveaux) {
   let ajoutes = 0, completes = 0;
+  const neufs = [], changes = new Map();
   for (const p of nouveaux) {
     p.id = idProspect(p);
     const ancien = etat.parId.get(p.id);
     if (!ancien) {
-      etat.prospects.push(p); etat.parId.set(p.id, p); ajoutes++;
+      etat.prospects.push(p); etat.parId.set(p.id, p); ajoutes++; neufs.push(p.id);
     } else {
-      let change = false;
-      for (const k of CHAMPS_TEXTE) if (p[k] && p[k] !== ancien[k] && (!ancien[k] || ["tel", "mail", "site", "signes", "source"].includes(k))) { ancien[k] = p[k]; change = true; }
-      if (p.geo === "fichier" && ancien.geo !== "fichier") { ancien.lat = p.lat; ancien.lon = p.lon; ancien.geo = "fichier"; change = true; }
-      for (const o of p.origines) if (!ancien.origines.includes(o)) ancien.origines.push(o);
-      if (change) completes++;
+      const champs = [];
+      for (const k of CHAMPS_TEXTE) {
+        if (!(p[k] && p[k] !== ancien[k] && (!ancien[k] || ["tel", "mail", "site", "signes", "source"].includes(k)))) continue;
+        if ((k === "tel" && ancien.telManuel) || (k === "mail" && ancien.mailManuel) || (k === "source" && (ancien.telManuel || ancien.mailManuel))) continue;
+        ancien[k] = p[k]; champs.push(k);
+      }
+      if (p.geo === "fichier" && ancien.geo !== "fichier") { ancien.lat = p.lat; ancien.lon = p.lon; ancien.geo = "fichier"; champs.push("lat", "lon", "geo"); }
+      if (champs.length) completes++;
+      for (const o of p.origines) if (!ancien.origines.includes(o)) { ancien.origines.push(o); if (!champs.includes("origines")) champs.push("origines"); }
+      if (champs.length) changes.set(p.id, champs);
     }
     if (p.etatImporte) {
       const x = p.etatImporte, cible = etat.parId.get(p.id), actuel = etat.etats[p.id];
@@ -413,22 +463,28 @@ function fusionner(nouveaux) {
         // Une issue venue d'une liste d'appel exportée : elle s'inscrit au journal de la campagne la plus récente qui contient l'entreprise.
         if (x.statut && x.statut !== ((actuel || {}).statut || "")) {
           const c = etat.campagnes.find((k) => ensembleCampagne(k).has(cible.id));
-          if (c) e.appels = ((actuel && actuel.appels) || []).concat([{ le: e.maj, issue: x.statut, par: c.attribution[cible.id] || "", campagne: c.id, importe: true }]);
+          if (c) {
+            const a = { id: nouvelId("a"), le: e.maj, issue: x.statut, par: c.attribution[cible.id] || "", campagne: c.id, importe: true };
+            e.appels = ((actuel && actuel.appels) || []).concat([a]);
+            partageNoterAppel(cible.id, a);
+          }
         }
-        if (e.statut || e.note || e.rappel || e.groupe || (e.appels && e.appels.length)) etat.etats[cible.id] = e;
+        if (e.statut || e.note || e.rappel || e.groupe || (e.appels && e.appels.length)) { etat.etats[cible.id] = e; partageNoter("etat", cible.id, ["statut", "note", "rappel", "groupe", "maj"]); }
       }
       delete p.etatImporte;
     }
   }
   etat.prospects.forEach(enrichir);
   marquerPrioritaires();
+  neufs.forEach((id) => partageNoter("prospect", id));
+  changes.forEach((champs, id) => partageNoter("prospect", id, champs));
   return { ajoutes, completes };
 }
 
 async function enregistrerTout() {
   const ok = await stock.ecrire("prospects", etat.prospects.map((p) => {
     const o = {};
-    for (const k of ["id", "nom", "enseigne", "siren", "siret", "tel", "mail", "site", "source", "creation", "activite", "naf", "effectif", "dirigeant", "qualite", "adresse", "cp", "ville", "insee", "lat", "lon", "geo", "geoEchec", "adresseEchec", "etab", "signes", "tempsRoute", "origines"]) o[k] = p[k];
+    for (const k of ["id"].concat(CHAMPS_PROSPECT)) if (p[k] !== undefined) o[k] = p[k];
     return o;
   }));
   await stock.ecrire("etats", etat.etats);
@@ -458,8 +514,12 @@ async function chargerTout() {
   marquerPrioritaires();
   return true;
 }
-async function toutEffacer() {
-  await stock.effacer();
+// Effacer les données de l'appareil. Avec garderPartage, la connexion à l'espace d'équipe reste : tout en revient au prochain tirage.
+async function toutEffacer(garderPartage) {
+  await stock.effacer(garderPartage ? ["partage", "partage-sortants", "theme"] : ["theme"]);
+  partage.curseur = null; partage.verrous.clear(); partage.monVerrou = null;
+  if (garderPartage) await sauverPartageMaintenant();
+  else { partage.session = null; partage.espace = null; partage.membres = []; partage.sortants.clear(); }
   etat.prospects = []; etat.parId = new Map(); etat.etats = {}; etat.imports = []; etat.prioritaires = null; etat.exclusions = null;
   etat.zone = null; etat.groupes = null; etat.exemple = false; etat.filtres = filtresVides();
   etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.journees = {}; etat.agenda = { commercial: "", date: "" };

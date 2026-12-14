@@ -1,7 +1,7 @@
 /* Gonyali by Serhat : le service worker de l'application installable.
    Chaque fichier de l'application vient d'abord du réseau (la dernière version) et, sans réseau, de la copie gardée.
    Les fonds de carte, les calculs de l'IGN et l'espace d'équipe ne passent jamais par ici. */
-const VERSION = "gonyali-2026-12-14-e";
+const VERSION = "gonyali-2026-12-14-f";
 const FICHIERS = ["./", "./index.html", "./manifest.webmanifest", "./icone-192.png", "./icone-512.png", "./icone-masque-512.png", "./icone-180.png"];
 
 self.addEventListener("install", (e) => {

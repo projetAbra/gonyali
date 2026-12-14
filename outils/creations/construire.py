@@ -60,6 +60,15 @@ TYPES_VOIE = {"AV": "avenue", "BD": "boulevard", "CHE": "chemin", "ALL": "allée
               "DSC": "descente", "ECA": "écart", "GPL": "grande place", "HLE": "halle", "LEVE": "levée", "MAR": "marché",
               "NTE": "nouvelle route", "PLT": "plateau", "PRV": "parvis", "PTA": "petite avenue", "RLE": "ruelle", "ROC": "rocade",
               "RPE": "rampe", "SOUS": "sous", "VTE": "vieille route", "VEN": "venelle", "VGE": "village", "ZONE": "zone"}
+# Depuis Sirene 4, le type de voie vient souvent en toutes lettres et sans accents.
+TYPES_VOIE.update({"ALLEE": "allée", "AVENUE": "avenue", "BOULEVARD": "boulevard", "CHEMIN": "chemin", "ROUTE": "route", "IMPASSE": "impasse",
+                   "PLACE": "place", "SQUARE": "square", "COURS": "cours", "FAUBOURG": "faubourg", "LIEU-DIT": "lieu-dit", "LIEU DIT": "lieu-dit",
+                   "HAMEAU": "hameau", "RESIDENCE": "résidence", "DOMAINE": "domaine", "LOTISSEMENT": "lotissement", "PROMENADE": "promenade",
+                   "PASSAGE": "passage", "CHAUSSEE": "chaussée", "MONTEE": "montée", "ESPLANADE": "esplanade", "TRAVERSE": "traverse",
+                   "SENTIER": "sentier", "CARREFOUR": "carrefour", "RUELLE": "ruelle", "TERRASSE": "terrasse", "VENELLE": "venelle",
+                   "ROND-POINT": "rond-point", "ROND POINT": "rond-point", "GRANDE RUE": "grande rue", "QUARTIER": "quartier",
+                   "ZONE ARTISANALE": "zone artisanale", "ZONE INDUSTRIELLE": "zone industrielle", "ZONE D'ACTIVITE": "zone d'activité",
+                   "CENTRE COMMERCIAL": "centre commercial", "LIEUDIT": "lieu-dit", "RTE": "route", "GR": "grande rue"})
 MOIS = {"janvier": 1, "février": 2, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6, "juillet": 7, "août": 8, "aout": 8,
         "septembre": 9, "octobre": 10, "novembre": 11, "décembre": 12, "decembre": 12}
 PETITS_MOTS = {"de", "du", "des", "la", "le", "les", "et", "à", "au", "aux", "en", "sur", "sous", "l", "d", "lès", "les"}
@@ -330,7 +339,7 @@ def depuis_stock(r, naf08, table25):
     else:
         nom_aff = " ".join(x for x in [prenom_usuel or prenom1, nom_usage or nom] if x and x != "[ND]")
     enseigne = next((x for x in [enseigne1, denom_et, denom_usuelle] if x and x != "[ND]" and x != nom_aff), "")
-    tv = TYPES_VOIE.get(str(type_voie or "").upper().strip(), propre(type_voie)) if type_voie else ""
+    tv = TYPES_VOIE.get(str(type_voie or "").upper().strip(), str(type_voie or "").lower().strip()) if type_voie else ""
     adresse = " ".join(x for x in [str(num or "").strip() + (str(rep or "").strip().lower()), tv, propre(voie, bool(tv))] if x).strip()
     return {
         "siret": str(siret), "siren": str(siren), "nom": champ(nom_aff), "enseigne": champ(enseigne),
@@ -738,6 +747,10 @@ def principal():
         centres.update(c2)
         lignes = [depuis_stock(r, naf08, table25) for r in rows]
         del rows
+        # Les établissements à l'étranger (souvent des vendeurs en ligne enregistrés pour la TVA) ne sont pas sur la carte.
+        etranger = sum(1 for x in lignes if x["pays"])
+        lignes = [x for x in lignes if not x["pays"]]
+        dire("Établissements à l'étranger, écartés :", etranger)
         for x in lignes:
             p = pos.get(x["siret"])
             if p:
@@ -758,7 +771,7 @@ def principal():
         horodatage = index_prec.get("jusqua") or (index_prec["edition"] + "T00:00:00")
         maintenant = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
         for x in api_sirene(cle, periode, horodatage, naf08, table25):
-            if not x.pop("actif") or (x["creation"] or "0") < periode:
+            if not x.pop("actif") or (x["creation"] or "0") < periode or x["pays"]:
                 lignes.pop(x["siret"], None)
                 continue
             ancien = lignes.get(x["siret"])

@@ -5429,7 +5429,7 @@ function construireCreations(el) {
       ligneCase("Avec des salariés", f.salaries, (e) => { f.salaries = e.target.checked; changer(); }),
       ligneCase("Profils écartés d'habitude", f.ecartees, (e) => { f.ecartees = e.target.checked; changer(); }, "SCI, holdings…"),
       ligneCase("Adresses de domiciliation", f.domiciliees, (e) => { f.domiciliees = e.target.checked; changer(); })),
-    h("p", { class: "aide" }, "Les nouvelles, marquées d'une étincelle, sont arrivées depuis la mise à jour du " + dateTexte(ix.depuis) + ".")));
+    h("p", { class: "aide" }, "Les nouvelles, marquées d'une étincelle, sont celles arrivées depuis le " + dateTexte(ix.depuis) + ".")));
   const choixSection = h("select", { class: "saisie", "aria-label": "Secteur d'activité", "data-k": "secteur", onchange: (e) => { f.section = e.target.value; changer(); } },
     h("option", { value: "" }, "Tous les secteurs"), Object.keys(SECTIONS).map((k) => h("option", { value: k, selected: f.section === k ? "selected" : null }, SECTIONS[k])));
   el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Secteur d'activité"), choixSection));

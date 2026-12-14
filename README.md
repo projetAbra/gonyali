@@ -46,9 +46,10 @@ node tests/fabriquer_exports.mjs /tmp/gonyali-essais
 python3 tests/parcours.py /tmp/gonyali-captures
 python3 tests/equipe.py
 python3 tests/complements.py
+TZ=Europe/Paris node tests/agenda.mjs
 ```
 
-Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct) ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction.
+Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct) ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions).
 
 ## Services et licences
 

@@ -20,6 +20,7 @@ const partage = {
   decalage: 0,         // l'avance de l'horloge du serveur sur celle de l'appareil, en millisecondes
   sortants: new Map(), // « type|cle » : { type, cle, donnees, temps, v } en attente d'envoi
   verrous: new Map(),  // id d'entreprise : { par, nom, jusqua }
+  agendas: new Map(),  // id du commercial : { lu, par } : la dernière lecture de son agenda Outlook publié, par n'importe quel membre
   monVerrou: null,
   statut: "",          // « ok », « envoi », « reception », « hors-ligne », « erreur », « session »
   message: "",
@@ -45,7 +46,8 @@ function ilYa(quand) {
 
 /* ---------- La mémoire de l'appareil ---------- */
 function etatPartageAGarder() {
-  return { session: partage.session, espace: partage.espace, curseur: partage.curseur, decalage: partage.decalage, membres: partage.membres, derniere: partage.derniere };
+  return { session: partage.session, espace: partage.espace, curseur: partage.curseur, decalage: partage.decalage, membres: partage.membres, derniere: partage.derniere,
+    agendas: Object.fromEntries(partage.agendas) };
 }
 function sauverPartageMaintenant() { return stock.ecrire("partage", etatPartageAGarder()); }
 const sauverPartage = plusTard(sauverPartageMaintenant, 400);
@@ -86,6 +88,7 @@ function valeursLocales(type, cle) {
     case "import": { const i = etat.imports.find((x) => x.id === cle); return i ? Object.assign({}, i) : null; }
     case "liste": return cle === "prioritaires" || cle === "exclusions" ? { valeur: etat[cle] || null } : null;
     case "verrou": return partage.verrous.get(cle) || null;
+    case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
   }
   return null;
@@ -450,6 +453,12 @@ const APPLIQUER = {
   },
   // Un membre qui arrive ou change de prénom : la liste des membres se met à jour.
   membre() { actualiserMembresBientot(); },
+  // Un agenda Outlook publié vient d'être lu par un membre : les autres en reçoivent les rendez-vous sans le relire.
+  agenda(cle, d, supprime) {
+    if (supprime) { partage.agendas.delete(cle); return; }
+    const lu = +d.lu || 0, avant = partage.agendas.get(cle);
+    if (lu && (!avant || lu > avant.lu)) { partage.agendas.set(cle, { lu, par: d.par || "" }); sauverPartage(); }
+  },
   verrou(cle, d, supprime, o) {
     const v = Object.assign({}, o.donnees || {});
     if (v.par === monId()) return;
@@ -718,7 +727,7 @@ async function entrerDansEspace(espace, ancienEspace) {
     if (choix === "equipe") await toutEffacer(true);
     else ajouterLocal = true;
   }
-  if (!meme) partage.curseur = null;
+  if (!meme) { partage.curseur = null; partage.agendas.clear(); }
   await sauverPartageMaintenant();
   indiquerPartage("reception");
   try { await actualiserMembres(); } catch (e) { gererErreurPartage(e); }
@@ -755,7 +764,7 @@ async function choisirEspace(liste, idVoulu) {
 function sortirDeLEspace(message) {
   liberer();
   direct.fermer(false);
-  partage.espace = null; partage.membres = []; partage.curseur = null; partage.verrous.clear();
+  partage.espace = null; partage.membres = []; partage.curseur = null; partage.verrous.clear(); partage.agendas.clear();
   partage.sortants.clear();
   sauverSortants(); sauverPartageMaintenant();
   indiquerPartage("");
@@ -774,7 +783,7 @@ async function seDeconnecter() {
   const jeton = partage.session && partage.session.access;
   if (jeton) appelAuth("logout", {}, "POST", jeton).catch(() => {});
   direct.fermer(false);
-  partage.session = null; partage.espace = null; partage.membres = []; partage.curseur = null; partage.sortants.clear(); partage.verrous.clear();
+  partage.session = null; partage.espace = null; partage.membres = []; partage.curseur = null; partage.sortants.clear(); partage.verrous.clear(); partage.agendas.clear();
   await stock.ecrire("partage", null);
   await stock.ecrire("partage-sortants", []);
   await toutEffacer(true);
@@ -974,6 +983,7 @@ async function chargerPartage() {
   if (g && g.session) {
     partage.session = g.session; partage.espace = g.espace || null; partage.curseur = g.curseur || null;
     partage.decalage = g.decalage || 0; partage.membres = g.membres || []; partage.derniere = g.derniere || 0;
+    if (g.agendas && typeof g.agendas === "object") Object.entries(g.agendas).forEach(([k, v]) => { if (v && +v.lu) partage.agendas.set(k, { lu: +v.lu, par: v.par || "" }); });
   }
   const s = await stock.lire("partage-sortants");
   if (Array.isArray(s)) s.forEach((x) => { if (x && x.type && x.cle) partage.sortants.set(x.type + "|" + x.cle, x); });

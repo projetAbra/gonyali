@@ -51,11 +51,17 @@ function occurrencesIcs(ev, debutFenetre, finFenetre) {
   if (!["DAILY", "WEEKLY"].includes(rr.FREQ)) return base.jour >= debutFenetre && base.jour <= finFenetre ? [base] : [];
   const exclus = new Set((ev.EXDATE || []).map((x) => (dateIcs(x) || {}).jour).filter(Boolean));
   const jusqua = rr.UNTIL ? (dateIcs({ val: rr.UNTIL, p: {} }) || {}).jour || finFenetre : finFenetre;
-  const pas = Math.max(1, +rr.INTERVAL || 1), max = +rr.COUNT || 400;
+  const pas = Math.max(1, +rr.INTERVAL || 1), max = +rr.COUNT || Infinity;
   const jours = rr.BYDAY ? rr.BYDAY.split(",").map((x) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].indexOf(x.slice(-2))).filter((x) => x >= 0) : [jourSemaine(base.jour)];
+  // Une série commencée il y a longtemps (la réunion du lundi depuis deux ans) : on part d'une période entière
+  // avant la fenêtre. Avec un nombre d'occurrences (COUNT), il faut compter depuis le début.
+  const periode = rr.FREQ === "DAILY" ? pas : 7 * pas;
+  const ecart = Math.round((Date.parse(debutFenetre) - Date.parse(base.jour)) / 86400000);
+  const depart = !rr.COUNT && ecart > 0 ? Math.floor(ecart / periode) * periode : 0;
+  const limite = rr.COUNT ? 3700 : depart + 400;
   const res = [];
   let n = 0;
-  for (let j = 0; j < 400 && n < max; j++) {
+  for (let j = depart; j < limite && n < max; j++) {
     const jour = ajouterJours(base.jour, j);
     if (jour > jusqua || jour > finFenetre) break;
     const semaines = Math.floor(j / 7);
@@ -65,6 +71,19 @@ function occurrencesIcs(ev, debutFenetre, finFenetre) {
     if (jour >= debutFenetre && !exclus.has(jour)) res.push(Object.assign({}, base, { jour }));
   }
   return res;
+}
+// Une occurrence déplacée ou modifiée d'une série (RECURRENCE-ID) remplace celle de son jour d'origine.
+function retirerOccurrencesRemplacees(evenements) {
+  const remplaces = new Map();
+  evenements.forEach((ev) => {
+    const j = ev.UID && ev["RECURRENCE-ID"] ? (dateIcs(ev["RECURRENCE-ID"]) || {}).jour : "";
+    if (j) { if (!remplaces.has(ev.UID.val)) remplaces.set(ev.UID.val, []); remplaces.get(ev.UID.val).push(j); }
+  });
+  evenements.forEach((ev) => {
+    if (!ev.RRULE || ev["RECURRENCE-ID"] || !ev.UID || !remplaces.has(ev.UID.val)) return;
+    ev.EXDATE = (ev.EXDATE || []).concat(remplaces.get(ev.UID.val).map((j) => ({ val: j.replace(/-/g, ""), p: { VALUE: "DATE" } })));
+  });
+  return evenements;
 }
 function empreinte(t) { let x = 5381; for (let i = 0; i < t.length; i++) x = ((x << 5) + x + t.charCodeAt(i)) >>> 0; return x.toString(36); }
 // Le prospect d'un événement : son nom (ou son enseigne) se lit dans le titre ou le lieu.
@@ -89,13 +108,14 @@ function integrerAgenda(c, texte, complet) {
   const auj = aujourdhui(), finFenetre = ajouterJours(auj, 60), debutFenetre = ajouterJours(auj, -7);
   const vus = new Set();
   let ajoutes = 0, reconnus = 0, majs = 0, annules = 0;
-  for (const ev of evenementsIcs(texte)) {
+  for (const ev of retirerOccurrencesRemplacees(evenementsIcs(texte))) {
     const titre = texteIcs(ev.SUMMARY && ev.SUMMARY.val) || "Occupé";
     const lieu = texteIcs(ev.LOCATION && ev.LOCATION.val), note = texteIcs(ev.DESCRIPTION && ev.DESCRIPTION.val).slice(0, 600);
     const annule = /CANCELLED/i.test(ev.STATUS ? ev.STATUS.val : "") || /^(annul[ée]|canceled|cancelled)\s*:/i.test(titre);
     const libre = ev.TRANSP && /TRANSPARENT/i.test(ev.TRANSP.val);
     if (libre) continue;
-    const uid = ev.UID ? ev.UID.val : titre + (ev.DTSTART ? ev.DTSTART.val : "");
+    const remplace = ev["RECURRENCE-ID"] ? (dateIcs(ev["RECURRENCE-ID"]) || {}).jour || "" : "";
+    const uid = (ev.UID ? ev.UID.val : titre + (ev.DTSTART ? ev.DTSTART.val : "")) + (remplace ? "|r" + remplace : "");
     for (const o of occurrencesIcs(ev, debutFenetre, finFenetre)) {
       const id = "o-" + empreinte(c.id + "|" + uid + "|" + o.jour);
       vus.add(id);
@@ -168,20 +188,29 @@ async function importerFichierIcs(f) {
   montrerOnglet("agenda");
   placerRdvs();
 }
-// Les agendas publiés (lien ICS de chaque commercial), lus par le serveur de l'espace d'équipe.
-const agendasLus = new Map();
+// Les agendas publiés (lien ICS de chaque commercial), lus par le serveur de l'espace d'équipe. Une lecture vaut pour
+// toute l'équipe : les rendez-vous lus arrivent chez chacun, et personne ne relit le même agenda avant une demi-heure
+// (le bouton « Mettre à jour depuis Outlook » relit tout de suite).
+const agendasLus = new Map(), DELAI_AGENDA = 30 * 60000;
+function derniereLecture(c) {
+  const p = partage.agendas.get(c.id);
+  return Math.max(agendasLus.get(c.id) || 0, p && p.lu ? p.lu - partage.decalage : 0);
+}
 async function actualiserAgendasOutlook(force) {
   const l = etat.equipe.commerciaux.filter((c) => c.ics);
   if (!l.length) { if (force) toast("Aucun agenda Outlook publié : ajoutez son lien dans l'équipe."); return; }
   if (!partageActif()) { if (force) toast("Lire un agenda publié passe par l'espace d'équipe : connectez-vous d'abord.", "erreur", { texte: "Se connecter", fn: () => ouvrirEspace() }); return; }
   let lus = 0;
   for (const c of l) {
-    if (!force && Date.now() - (agendasLus.get(c.id) || 0) < 15 * 60000) continue;
+    if (!force && Date.now() - derniereLecture(c) < DELAI_AGENDA) continue;
     agendasLus.set(c.id, Date.now());
     lus++;
     try {
       const r = await aura.pendant(appelCompte({ action: "ics", url: c.ics }, true));
       const b = integrerAgenda(c, r.texte, true);
+      partage.agendas.set(c.id, { lu: horloge(), par: monId() });
+      partageNoter("agenda", c.id);
+      sauverPartage();
       if (force || b.ajoutes || b.annules || b.reconnus) toast(bilanAgenda(c, b));
     } catch (e) { toast("Agenda Outlook de " + c.nom + " : " + e.message, "erreur"); }
   }

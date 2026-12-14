@@ -44,6 +44,7 @@ class FauxSupabase:
         self.journal = []
         self.refus_jeton = set()
         self.refus_passerelle = 0   # prochains appels refusés comme par une passerelle (403 sans code)
+        self.lectures_ics = 0       # agendas publiés lus par le serveur
 
     # -- utilitaires
     def maintenant(self):
@@ -121,6 +122,7 @@ class FauxSupabase:
         if a == "ics":
             if not self.uid(entetes):
                 return 401, {"erreur": "Connectez-vous."}
+            self.lectures_ics += 1
             return 200, {"ok": True, "texte": self.ics_publie}
         if a == "reinitialiser":
             return 200, {"ok": True, "motDePasse": "ABCD-EFGH-JKLM"}
@@ -459,6 +461,21 @@ def main():
         dlg.get_by_role("button", name="Enregistrer").click()
         expect(a.get_by_text(re.compile(r"Agenda Outlook de Camille\s:\s.*retiré"))).to_be_visible(timeout=10000)
         print("Agenda publié : OK.")
+
+        # 13 bis. Une lecture vaut pour l'équipe : Inès reçoit l'agenda de Camille sans que le serveur le relise.
+        envoye(a)
+        lectures = faux.lectures_ics
+        assert lectures >= 1
+        a.wait_for_timeout(1500)
+        if b.locator("#sous-vue").is_visible():
+            b.locator("#sous-vue").get_by_role("button", name="Retour").click()
+        b.locator("#o-agenda").click()
+        vb = b.locator("#v-agenda")
+        vb.get_by_label("Aller à une autre date").fill(demain.isoformat())
+        expect(vb).to_contain_text("Visite client Dupont", timeout=15000)
+        b.wait_for_timeout(1500)
+        assert faux.lectures_ics == lectures, (lectures, faux.lectures_ics)
+        print("Agenda lu une fois pour toute l'équipe.")
 
         # 14. La semaine, puis la tournée de prospection sur un jour libre.
         va.get_by_role("group", name="Vue de l'agenda").get_by_role("button", name="Semaine").click()

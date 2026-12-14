@@ -443,9 +443,12 @@ function prospectsExemple() {
 }
 function equipeEtAgendaExemple() {
   const al = alea(21);
-  const camille = { id: "v-exemple-1", nom: "Camille", depart: { label: "Agence de Caen (exemple)", lat: 49.1829, lon: -0.3707 }, debut: "08:30", fin: "18:30" };
-  const hugo = { id: "v-exemple-2", nom: "Hugo", depart: { label: "Bayeux (exemple)", lat: 49.2765, lon: -0.7024 }, debut: "08:30", fin: "18:00" };
+  const agence = { label: "Agence de Caen (exemple)", lat: 49.1829, lon: -0.3707 };
+  const camille = { id: "v-exemple-1", nom: "Camille", agence: Object.assign({}, agence), domicile: { label: "Domicile à Ouistreham (exemple)", lat: 49.2794, lon: -0.2589 }, habituel: "agence", debut: "08:30", fin: "18:30" };
+  const hugo = { id: "v-exemple-2", nom: "Hugo", agence: Object.assign({}, agence), domicile: { label: "Domicile à Bayeux (exemple)", lat: 49.2765, lon: -0.7024 }, habituel: "domicile", debut: "08:30", fin: "18:00" };
+  const base = (com) => lieuDe(com, lieuHabituel(com));
   etat.equipe = { commerciaux: [camille, hugo], appelants: ["Inès", "Nathan"] };
+  etat.journees = {};
   // La campagne : les créations de moins d'un an avec un téléphone, réparties par secteur.
   const cibles = etat.prospects.filter((p) => p.tel && p.mois !== null && p.mois < 12).sort((a, b) => b.score - a.score).slice(0, 72);
   const c = { id: "c-exemple", nom: "Créations récentes, Calvados", creeLe: new Date(Date.now() - 3 * 86400000).toISOString(), objectif: 10, appelants: ["Inès", "Nathan"], facon: "secteur",
@@ -477,20 +480,20 @@ function equipeEtAgendaExemple() {
   const loin = (p, x) => km(p.lat, p.lon, x.lat, x.lon);
   // Chaque rendez-vous pris au phoning va au commercial le plus proche ; le reste de ses journées se remplit autour.
   const reserves = new Map([[camille.id, []], [hugo.id, []]]);
-  pris.forEach((p) => reserves.get(loin(p, camille.depart) <= loin(p, hugo.depart) ? camille.id : hugo.id).push(p));
+  pris.forEach((p) => reserves.get(loin(p, base(camille)) <= loin(p, base(hugo)) ? camille.id : hugo.id).push(p));
   const utilises = new Set();
   const modeles = [["09:30", "11:00", "14:30"], ["10:00", "14:00", "16:00"], ["09:00", "15:30"]];
   const rdvs = [];
   jours.forEach((d, j) => [camille, hugo].forEach((com, k) => {
     const heures = modeles[(j + k) % modeles.length];
     const reserve = reserves.get(com.id).filter((p) => !utilises.has(p.id));
-    const voisins = autres.filter((p) => !utilises.has(p.id)).sort((a, b) => loin(a, com.depart) - loin(b, com.depart)).slice(0, 40);
+    const voisins = autres.filter((p) => !utilises.has(p.id)).sort((a, b) => loin(a, base(com)) - loin(b, base(com))).slice(0, 40);
     const ancre = reserve[0] || voisins[Math.floor(al() * Math.min(12, voisins.length))];
     if (!ancre) return;
     const autour = reserve.slice(1).concat(voisins).filter((p) => p !== ancre).sort((a, b) => loin(a, ancre) - loin(b, ancre));
     const choisis = [ancre].concat(autour.slice(0, heures.length - 1));
     // Dans l'ordre de passage le plus court depuis le départ.
-    const ordre = ordreCourt([[com.depart.lat, com.depart.lon]].concat(choisis.map((p) => [p.lat, p.lon])), true).slice(1).map((x) => choisis[x - 1]);
+    const ordre = ordreCourt([[base(com).lat, base(com).lon]].concat(choisis.map((p) => [p.lat, p.lon])), true).slice(1).map((x) => choisis[x - 1]);
     ordre.forEach((p, i) => {
       utilises.add(p.id);
       rdvs.push({ id: "r-exemple-" + rdvs.length, type: "rdv", date: d, heure: heures[i], duree: 60, commercial: com.id, prospectId: p.id, titre: nomAffiche(p), adresse: p.adresse, cp: p.cp, ville: p.ville, tel: p.tel,

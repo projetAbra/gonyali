@@ -766,6 +766,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
 .segments button { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
   background: none; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--texte); }
 .segments button svg.ic { width: 16px; height: 16px; opacity: .8; }
+.segments button[aria-pressed="true"] { background: var(--plein); box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
+.choix-journee { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 0 4px; }
 .segments .pouce { position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; border-radius: 8px; background: var(--plein); box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
 .puces { display: flex; gap: 6px; flex-wrap: wrap; }
 .puce { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 980px; background: var(--remplissage);
@@ -2966,7 +2968,8 @@ const etat = {
   filtres: null, zone: null, selection: [], groupes: null, couleur: "statut", tri: "priorite",
   campagnes: [],        // { id, nom, creeLe, objectif, appelants: [], facon, ids: [], attribution: { id: appelant } }
   rdvs: [],             // { id, type, date, heure, duree, commercial, prospectId, titre, adresse, cp, ville, tel, lat, lon, note, statut, source, campagne }
-  equipe: { commerciaux: [], appelants: [] },  // commerciaux : { id, nom, depart: { label, lat, lon }, debut, fin }
+  equipe: { commerciaux: [], appelants: [] },  // commerciaux : { id, nom, agence, domicile ({ label, lat, lon }), habituel, debut, fin }
+  journees: {},         // « commercial|AAAA-MM-JJ » : { depart: "agence" ou "domicile", retour: idem }, le choix d'une journée
   agenda: { commercial: "", date: "" }
 };
 function filtresVides() {
@@ -3211,14 +3214,52 @@ function supprimerCampagne(c) {
 }
 
 /* ---------- L'équipe et les rendez-vous ---------- */
-const enregistrerAgenda = plusTard(() => { stock.ecrire("rdvs", etat.rdvs); stock.ecrire("equipe", etat.equipe); }, 300);
+const enregistrerAgenda = plusTard(() => { stock.ecrire("rdvs", etat.rdvs); stock.ecrire("equipe", etat.equipe); stock.ecrire("journees", etat.journees); }, 300);
 function commercialDe(id) { return etat.equipe.commerciaux.find((c) => c.id === id) || null; }
 function commercialParNom(nom, creer) {
   const n = normaliser(nom);
   if (!n) return null;
   let c = etat.equipe.commerciaux.find((x) => normaliser(x.nom) === n);
-  if (!c && creer) { c = { id: nouvelId("v"), nom: majuscule(String(nom).trim()), depart: null, debut: "08:30", fin: "18:30" }; etat.equipe.commerciaux.push(c); }
+  if (!c && creer) { c = { id: nouvelId("v"), nom: majuscule(String(nom).trim()), agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30" }; etat.equipe.commerciaux.push(c); }
   return c;
+}
+/* Les lieux d'un commercial : son agence et son domicile. Chaque journée part de l'un et rentre à l'un des deux ;
+   sans choix pour ce jour-là, c'est son lieu habituel. */
+const LIEUX = [["agence", "Agence"], ["domicile", "Domicile"]];
+const lieuDe = (c, type) => (type === "domicile" ? c.domicile : type === "agence" ? c.agence : null) || null;
+function lieuHabituel(c) {
+  if (c.habituel === "domicile" && c.domicile) return "domicile";
+  return c.agence ? "agence" : c.domicile ? "domicile" : "";
+}
+function choixJournee(c, date) {
+  const j = etat.journees[c.id + "|" + date] || {}, defaut = lieuHabituel(c);
+  const valable = (t) => (t && lieuDe(c, t) ? t : "");
+  const depart = valable(j.depart) || defaut;
+  return { depart, retour: valable(j.retour) || depart, choisi: !!(j.depart || j.retour) };
+}
+function lieuxJournee(c, date) {
+  const ch = choixJournee(c, date);
+  const avec = (t) => { const l = lieuDe(c, t); return l ? Object.assign({ type: t }, l) : null; };
+  return { depart: avec(ch.depart), retour: avec(ch.retour), choix: ch };
+}
+function changerJournee(c, date, champs) {
+  const k = c.id + "|" + date;
+  etat.journees[k] = Object.assign({}, etat.journees[k] || {}, champs);
+  enregistrerAgenda();
+  recalculer("agenda");
+}
+// Les fiches d'équipe d'avant (un seul point de départ) deviennent une agence.
+function normaliserEquipe() {
+  etat.equipe.commerciaux.forEach((c) => {
+    if (c.depart && !c.agence && !c.domicile) c.agence = c.depart;
+    delete c.depart;
+    if (c.agence === undefined) c.agence = null;
+    if (c.domicile === undefined) c.domicile = null;
+    if (!c.habituel) c.habituel = c.agence ? "agence" : "domicile";
+  });
+  // Les choix des journées passées depuis plus d'un mois ne servent plus.
+  const limite = ajouterJours(aujourdhui(), -31);
+  Object.keys(etat.journees).forEach((k) => { if (k.slice(-10) < limite) delete etat.journees[k]; });
 }
 const triRdv = (a, b) => (a.date + a.heure).localeCompare(b.date + b.heure);
 function rdvsDu(commercialId, date) {
@@ -3295,6 +3336,7 @@ async function enregistrerTout() {
   await stock.ecrire("campagnes", etat.campagnes);
   await stock.ecrire("rdvs", etat.rdvs);
   await stock.ecrire("equipe", etat.equipe);
+  await stock.ecrire("journees", etat.journees);
   await stock.ecrire("reglages", { prioritaires: etat.prioritaires, exclusions: etat.exclusions, exemple: etat.exemple, couleur: etat.couleur, tri: etat.tri, agenda: etat.agenda });
   return ok;
 }
@@ -3303,6 +3345,8 @@ async function chargerTout() {
   etat.campagnes = (await stock.lire("campagnes")) || [];
   etat.rdvs = (await stock.lire("rdvs")) || [];
   etat.equipe = (await stock.lire("equipe")) || { commerciaux: [], appelants: [] };
+  etat.journees = (await stock.lire("journees")) || {};
+  normaliserEquipe();
   const r = (await stock.lire("reglages")) || {};
   etat.prioritaires = r.prioritaires || null; etat.exclusions = r.exclusions || null; etat.exemple = !!r.exemple;
   etat.couleur = r.couleur || "statut"; etat.tri = r.tri || "priorite"; etat.agenda = r.agenda || { commercial: "", date: "" };
@@ -3318,7 +3362,7 @@ async function toutEffacer() {
   await stock.effacer();
   etat.prospects = []; etat.parId = new Map(); etat.etats = {}; etat.imports = []; etat.prioritaires = null; etat.exclusions = null;
   etat.zone = null; etat.groupes = null; etat.exemple = false; etat.filtres = filtresVides();
-  etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.agenda = { commercial: "", date: "" };
+  etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.journees = {}; etat.agenda = { commercial: "", date: "" };
   idsCampagne.clear();
 }
 
@@ -3623,13 +3667,15 @@ const carte = {
     const plan = this._planJournee;
     if (!plan) return [];
     const groupes = [];
+    const depart = plan.points.find((x) => x.type === "depart");
+    const nomLieu = (x) => (x.lieu === "domicile" ? "Domicile" : x.lieu === "agence" ? "Agence" : "Départ");
     plan.points.forEach((x) => {
-      if (x.type === "retour") return;
-      const texte = x.type === "depart" ? "Départ" : heureTexte(minutesDe(x.rdv.heure));
+      if (x.type === "retour" && (!depart || depart.lieu === x.lieu || km(depart.lat, depart.lon, x.lat, x.lon) < .3)) return;
+      const texte = x.type === "depart" ? nomLieu(x) : x.type === "retour" ? "Retour, " + nomLieu(x).toLowerCase() : heureTexte(minutesDe(x.rdv.heure));
       const px = this.map.latLngToLayerPoint([x.lat, x.lon]);
       const voisin = groupes.find((gr) => gr.px.distanceTo(px) < 64);
       if (voisin) { voisin.textes.push(texte); voisin.points.push(x); if (voisin.classe !== "bout" && x.type === "rdv") voisin.classe = "rdv"; return; }
-      groupes.push({ lat: x.lat, lon: x.lon, px, textes: [texte], points: [x], classe: x.type === "depart" ? "bout" : x.type === "visite" ? "visite" : "rdv" });
+      groupes.push({ lat: x.lat, lon: x.lon, px, textes: [texte], points: [x], classe: x.type === "depart" || x.type === "retour" ? "bout" : x.type === "visite" ? "visite" : "rdv" });
     });
     const g = L.layerGroup(), marqueurs = [];
     groupes.forEach((gr) => {
@@ -4051,7 +4097,7 @@ function reglageZone() {
     ajouter(r, [h("div", { class: "ligne-reglage" }, h("span", null, "Zone tracée au lasso"), h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer"))]);
   } else if (carte.lieu) {
     const l = carte.lieu;
-    ajouter(r, [h("div", { class: "ligne-reglage" }, h("b", null, l.label), h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer", onclick: () => { carte.lieu = null; if (carte.lieuCouche) carte.lieuCouche.remove(); reglageZone(); } }, icone("croix"))),
+    ajouter(r, [h("div", { class: "ligne-reglage" }, h("b", null, l.titre || l.label), h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer", onclick: () => { carte.lieu = null; if (carte.lieuCouche) carte.lieuCouche.remove(); reglageZone(); } }, icone("croix"))),
       h("div", { class: "actions" },
         h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.zoneRayon([l.lat, l.lon], 10, l.ville || l.label) }, icone("rayon"), "10 km autour"),
         h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.zoneTemps([l.lat, l.lon], 20, l.ville || l.label) }, icone("temps"), "20 min de route"))]);
@@ -4062,23 +4108,57 @@ function reglageZone() {
 }
 
 /* ---------- La recherche sur la carte : des prospects et des lieux ---------- */
+// Les lieux de l'équipe, sans doublon : les agences, et le domicile de chaque commercial.
+function lieuxEquipe() {
+  const l = [];
+  etat.equipe.commerciaux.forEach((c) => LIEUX.forEach(([k]) => {
+    const x = lieuDe(c, k);
+    if (!x) return;
+    const deja = l.find((y) => km(y.lat, y.lon, x.lat, x.lon) < .05);
+    if (deja) { if (k === "agence" && deja.cle === "agence" && !deja.noms.includes(c.nom)) deja.noms.push(c.nom); return; }
+    l.push({ cle: k, noms: [c.nom], label: x.label, lat: x.lat, lon: x.lon, type: "equipe" });
+  }));
+  return l.map((x) => Object.assign(x, {
+    titre: x.cle === "agence" ? "Agence de " + enListe(x.noms) : "Domicile de " + x.noms[0],
+    // Le nom du lieu tel qu'il suit « de » : « à moins de 10 km de l'agence de Camille », « de chez Hugo ».
+    ville: x.cle === "agence" ? "l'agence de " + enListe(x.noms) : "chez " + x.noms[0]
+  }));
+}
 function preparerRechercheLieu() {
   const champ = $("#i-lieu"), liste = $("#l-lieu"), form = $("#f-lieu");
   let demande = 0;
   const fermer = () => { liste.hidden = true; vider(liste); };
+  const choisirLieu = (l) => { fermer(); champ.value = l.titre || l.label; carte.lieu = l; carte.epingler(l); reglageZone(); };
+  const montrerEquipe = (q) => {
+    const l = lieuxEquipe().filter((x) => !q || normaliser(x.titre + " " + x.label).includes(q));
+    if (!l.length) return;
+    liste.appendChild(h("li", { class: "titre-section", role: "presentation" }, "Lieux de l'équipe"));
+    l.forEach((x) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "equipe", onclick: () => choisirLieu(x) }, x.titre, h("small", null, x.label)))));
+  };
+  champ.addEventListener("focus", () => {
+    if (champ.value.trim()) return;
+    vider(liste);
+    montrerEquipe("");
+    liste.hidden = !liste.firstChild;
+  });
   const chercher = plusTard(async () => {
     const q = champ.value.trim();
     const n = ++demande;
     if (q.length < 2) { fermer(); return; }
     const mots = normaliser(q).split(" ");
+    const equipe = lieuxEquipe().filter((x) => mots.every((m) => normaliser(x.titre + " " + x.label).includes(m)));
     const locaux = etat.prospects.filter((p) => mots.every((m) => p.cherche.includes(m))).slice(0, 4);
     let lieux = [];
     if (q.length >= 3) { try { lieux = await chercherLieux(q, 5); } catch (e) { lieux = []; } }
     if (n !== demande) return;
     vider(liste);
+    if (equipe.length) {
+      liste.appendChild(h("li", { class: "titre-section", role: "presentation" }, "Lieux de l'équipe"));
+      equipe.forEach((x) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "equipe", onclick: () => choisirLieu(x) }, x.titre, h("small", null, x.label)))));
+    }
     if (lieux.length) {
       liste.appendChild(h("li", { class: "titre-section", role: "presentation" }, "Lieux"));
-      lieux.forEach((l) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "lieu", onclick: () => { fermer(); champ.value = l.label; carte.lieu = l; carte.epingler(l); reglageZone(); } },
+      lieux.forEach((l) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "lieu", onclick: () => choisirLieu(l) },
         l.label, h("small", null, l.contexte || l.type)))));
     }
     if (locaux.length) {
@@ -4375,17 +4455,17 @@ const posDe = (x) => (x && x.lat !== null && x.lat !== undefined ? [x.lat, x.lon
 function planDe(c, date) {
   const tous = rdvsDu(c.id, date);
   const places = tous.filter((r) => posDe(r));
-  const points = [];
-  if (c.depart && places.length) points.push({ type: "depart", lat: c.depart.lat, lon: c.depart.lon, label: c.depart.label });
+  const points = [], lieux = lieuxJournee(c, date);
+  if (lieux.depart && places.length) points.push({ type: "depart", lat: lieux.depart.lat, lon: lieux.depart.lon, label: lieux.depart.label, lieu: lieux.depart.type });
   places.forEach((r) => points.push({ type: r.type === "visite" ? "visite" : "rdv", lat: r.lat, lon: r.lon, rdv: r }));
-  if (c.depart && places.length) points.push({ type: "retour", lat: c.depart.lat, lon: c.depart.lon, label: c.depart.label });
+  if (lieux.retour && places.length) points.push({ type: "retour", lat: lieux.retour.lat, lon: lieux.retour.lon, label: lieux.retour.label, lieu: lieux.retour.type });
   const cle = points.map((x) => x.lat.toFixed(5) + "," + x.lon.toFixed(5)).join(";");
   let route = agendaUi.plans.get(cle);
   if (!route) {
     route = { cle, legs: points.slice(1).map((x, i) => trajetEstime([points[i].lat, points[i].lon], [x.lat, x.lon])), trace: null, estime: true, enCours: false, echec: false };
     agendaUi.plans.set(cle, route);
   }
-  return { c, date, cle, points, legs: route.legs, trace: route.trace, estime: route.estime, route, sansPosition: tous.filter((r) => !posDe(r)), tous };
+  return { c, date, cle, points, lieux, legs: route.legs, trace: route.trace, estime: route.estime, route, sansPosition: tous.filter((r) => !posDe(r)), tous };
 }
 async function calculerRoute(plan) {
   const r = plan.route;
@@ -4449,7 +4529,7 @@ function rendreAgenda(ouverture) {
   const liste = etat.equipe.commerciaux;
   if (!liste.length) {
     ajouter(v, [h("div", { class: "campagne" }, h("h3", null, "Votre équipe d'abord"),
-      h("p", { class: "aide" }, "Ajoutez vos commerciaux et leur point de départ : Gonyali calcule leurs journées. Les rendez-vous arrivent du phoning, d'un fichier Excel, ou se saisissent ici."),
+      h("p", { class: "aide" }, "Ajoutez vos commerciaux, l'adresse de leur agence et, s'ils partent parfois de chez eux, celle de leur domicile : Gonyali calcule leurs journées. Les rendez-vous arrivent du phoning, d'un fichier Excel, ou se saisissent ici."),
       h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: ouvrirEquipe }, icone("groupe"), "Ajouter l'équipe"),
         h("button", { class: "btn", type: "button", onclick: () => $("#f-import").click() }, icone("importer"), "Importer des rendez-vous")))]);
     carte.dessinerJournee(null);
@@ -4479,7 +4559,14 @@ function rendreAgenda(ouverture) {
       plan.points.length > 1 ? h("span", null, h("b", null, fmt.format(Math.round(hor.km))), " km") : null,
       plan.points.length > 1 ? h("span", null, h("b", null, dureeTexte(hor.route)), " de route" + (plan.estime ? ", estimé" : "")) : null,
       hor.retour !== null && plan.points.length > 1 ? h("span", null, "retour vers ", h("b", null, heureTexte(hor.retour))) : null) : h("p", { class: "aide" }, "Aucun rendez-vous ce jour-là pour " + c.nom + ".")));
-  if (!c.depart && plan.tous.length) v.appendChild(h("div", { class: "alerte bleue" }, icone("position"), h("p", null, "Sans point de départ pour " + c.nom + ", la journée commence au premier rendez-vous."),
+  if (c.agence && c.domicile) {
+    const ch = choixJournee(c, date);
+    const choix = (titre, cle, valeur) => [h("span", { class: "titre-section", style: { padding: "0" } }, titre),
+      h("div", { class: "segments", role: "group", "aria-label": titre + " de la journée" }, LIEUX.map(([k, t]) =>
+        h("button", { type: "button", "aria-pressed": String(valeur === k), onclick: () => { if (valeur !== k) changerJournee(c, date, { [cle]: k }); } }, t)))];
+    v.appendChild(h("div", { class: "choix-journee" }, choix("Départ", "depart", ch.depart), choix("Retour", "retour", ch.retour)));
+  }
+  if (!lieuHabituel(c) && plan.tous.length) v.appendChild(h("div", { class: "alerte bleue" }, icone("position"), h("p", null, "Sans agence ni domicile pour " + c.nom + ", la journée commence au premier rendez-vous."),
     h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirEquipe }, "Le régler")));
   if (plan.sansPosition.length) v.appendChild(h("div", { class: "alerte" }, icone("info"), h("p", null, pluriel(plan.sansPosition.length, "rendez-vous n'est pas encore placé", "rendez-vous ne sont pas encore placés") + " sur la carte."),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => placerRdvs(true) }, "Les placer")));
@@ -4535,7 +4622,8 @@ function friseDe(plan, hor) {
     }
     if (x.type === "depart") {
       ul.appendChild(h("li", { class: "bout" }, h("span", { class: "heure" }, hx.partir !== null && hx.partir !== undefined ? heureTexte(hx.partir) : ""), h("span", { class: "point" }),
-        h("div", null, h("strong", null, "Départ"), h("span", { class: "sous" }, (hx.partir !== null && hx.partir !== undefined ? "Partir à " + heureTexte(hx.partir) + " pour arriver dix minutes avant. " : "") + (x.label || ""))), h("span")));
+        h("div", null, h("strong", null, x.lieu === "domicile" ? "Départ du domicile" : x.lieu === "agence" ? "Départ de l'agence" : "Départ"),
+          h("span", { class: "sous" }, (hx.partir !== null && hx.partir !== undefined ? "Partir à " + heureTexte(hx.partir) + " pour arriver dix minutes avant. " : "") + (x.label || ""))), h("span")));
       // Avant le premier rendez-vous : le temps entre le début de journée et l'heure du départ.
       const premier = P[1] && P[1].rdv ? P[1] : null;
       if (premier && hx.partir !== null && hx.partir !== undefined) {
@@ -4544,7 +4632,7 @@ function friseDe(plan, hor) {
       }
     } else if (x.type === "retour") {
       ul.appendChild(h("li", { class: "bout" }, h("span", { class: "heure" }, hx.arrivee !== undefined ? heureTexte(hx.arrivee) : ""), h("span", { class: "point" }),
-        h("div", null, h("strong", null, "Retour"), h("span", { class: "sous" }, x.label || "")), h("span")));
+        h("div", null, h("strong", null, x.lieu === "domicile" ? "Retour au domicile" : x.lieu === "agence" ? "Retour à l'agence" : "Retour"), h("span", { class: "sous" }, x.label || "")), h("span")));
     } else {
       const r = x.rdv, p = r.prospectId ? etat.parId.get(r.prospectId) : null;
       ul.appendChild(h("li", { class: x.type }, h("span", { class: "heure" }, heureTexte(minutesDe(r.heure))), h("span", { class: "point" }),
@@ -4592,7 +4680,7 @@ function ouvrirRdvFiche(r) {
     note.addEventListener("input", plusTard(() => majRdv(r, { note: note.value.trim() }), 500));
     const tel = r.tel || (p && p.tel);
     const segments = h("div", { class: "segments", role: "group", "aria-label": "État du rendez-vous" },
-      [["prevu", "Prévu"], ["fait", "Fait"], ["annule", "Annulé"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(r.statut === k), style: r.statut === k ? { background: "var(--plein)", boxShadow: "0 3px 8px rgba(0, 0, 0, .12)" } : null,
+      [["prevu", "Prévu"], ["fait", "Fait"], ["annule", "Annulé"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(r.statut === k),
         onclick: () => { majRdv(r, { statut: k }); toast(k === "annule" ? "Rendez-vous annulé." : k === "fait" ? "Rendez-vous marqué comme fait." : "Rendez-vous prévu."); } }, t)));
     ajouter(el, [
       h("div", { class: "entete-vue" }, h("h2", null, (r.type === "visite" ? "Visite : " : "") + (r.titre || "Rendez-vous")),
@@ -4635,14 +4723,15 @@ function creneauxConseilles(cible, duree, commerciaux) {
         if (rdvs.some((r) => { const a = minutesDe(r.heure); return s < a + r.duree && a < s + duree; })) continue;
         const prev = rdvs.filter((r) => minutesDe(r.heure) + r.duree <= s).pop() || null;
         const next = rdvs.find((r) => minutesDe(r.heure) >= s + duree) || null;
-        const a = posDe(prev) || posDe(c.depart), b = posDe(next) || posDe(c.depart), x = posDe(cible);
+        const lieux = lieuxJournee(c, date);
+        const a = posDe(prev) || posDe(lieux.depart), b = posDe(next) || posDe(lieux.retour), x = posDe(cible);
         const tA = a ? trajetEstime(a, x).duree : 25, tB = b ? trajetEstime(x, b).duree : 25, tAB = a && b ? trajetEstime(a, b).duree : 0;
         const libreDepuis = prev ? minutesDe(prev.heure) + prev.duree : debutJ;
         if (libreDepuis + tA + 5 > s) continue;
         if (next && s + duree + tB + 5 > minutesDe(next.heure)) continue;
         const detour = Math.max(0, tA + tB - tAB), attente = s - (libreDepuis + tA);
         const cout = detour + j * 4 + Math.min(attente, 180) / 8 + (s >= 720 && s < 810 ? 25 : 0) + (rdvs.length ? 0 : 10);
-        if (!meilleur || cout < meilleur.cout) meilleur = { date, minutes: s, c, cout, detour, prev, dist: a ? km(a[0], a[1], x[0], x[1]) : null };
+        if (!meilleur || cout < meilleur.cout) meilleur = { date, minutes: s, c, cout, detour, prev, lieu: lieux.depart ? lieux.depart.type : "", dist: a ? km(a[0], a[1], x[0], x[1]) : null };
       }
       if (meilleur) res.push(meilleur);
     }
@@ -4650,7 +4739,8 @@ function creneauxConseilles(cible, duree, commerciaux) {
   return res.sort((a, b) => a.cout - b.cout).slice(0, 3);
 }
 function texteCreneau(x) {
-  const lien = x.prev ? "à " + fmt1.format(x.dist) + " km de son rendez-vous de " + heureTexte(minutesDe(x.prev.heure)) : x.dist !== null ? "à " + fmt1.format(x.dist) + " km de son départ" : "";
+  const lien = x.prev ? "à " + fmt1.format(x.dist) + " km de son rendez-vous de " + heureTexte(minutesDe(x.prev.heure))
+    : x.dist !== null ? "à " + fmt1.format(x.dist) + " km de " + (x.lieu === "domicile" ? "chez lui" : "son agence") : "";
   return { titre: majuscule(jourTexte(x.date)) + ", " + heureTexte(x.minutes), sous: "avec " + x.c.nom + (lien ? ", " + lien : "") + ", " + (x.detour < 2 ? "presque pas de route en plus" : Math.round(x.detour) + " min de route en plus") };
 }
 // La fenêtre de prise de rendez-vous. Avec un prospect (depuis un appel ou sa fiche) ou sans (on cherche l'entreprise ou l'adresse).
@@ -4740,45 +4830,70 @@ function ouvrirPriseRdv(p, ctx) {
 
 /* ---------- L'équipe ---------- */
 async function ouvrirEquipe() {
-  const copie = etat.equipe.commerciaux.map((c) => Object.assign({}, c, { depart: c.depart ? Object.assign({}, c.depart) : null }));
+  const cloner = (l) => (l ? Object.assign({}, l) : null);
+  const copie = etat.equipe.commerciaux.map((c) => Object.assign({}, c, { agence: cloner(c.agence), domicile: cloner(c.domicile), habituel: c.habituel || "agence" }));
+  const saisies = [];   // les champs d'adresse, pour vérifier qu'une adresse tapée a bien été choisie dans la liste
   const liste = h("div", { style: { display: "grid", gap: "12px" } });
   const appelants = h("input", { class: "saisie", value: etat.equipe.appelants.join(", "), placeholder: "Prénoms, séparés par des virgules", "aria-label": "Appelants" });
+  // Un champ d'adresse : on tape, l'IGN propose, on choisit. Vider le champ retire l'adresse.
+  const champAdresse = (c, cle, titre, aide) => {
+    const qui = c.nom ? " de " + c.nom : " de ce commercial";
+    const champ = h("input", { class: "saisie", type: "search", value: c[cle] ? c[cle].label : "", placeholder: cle === "agence" ? "Adresse de l'agence" : "Adresse du domicile",
+      "aria-label": (cle === "agence" ? "Adresse de l'agence" : "Adresse du domicile") + qui });
+    const sugg = h("div", { class: "groupe-liste", hidden: true });
+    saisies.push({ c, cle, champ, titre });
+    let demande = 0;
+    champ.addEventListener("input", plusTard(async () => {
+      const q = champ.value.trim(), n = ++demande;
+      if (!q) c[cle] = null;
+      vider(sugg);
+      if (q.length < 3) { sugg.hidden = true; return; }
+      let l = [];
+      try { l = await chercherLieux(q, 4); } catch (e) { l = []; }
+      if (n !== demande) return;
+      l.forEach((x) => sugg.appendChild(h("button", { class: "ligne", type: "button", onclick: () => { c[cle] = { label: x.label, lat: x.lat, lon: x.lon }; champ.value = x.label; sugg.hidden = true; } },
+        icone("position"), h("span", null, x.label))));
+      sugg.hidden = !sugg.firstChild;
+    }, 250));
+    return h("div", { class: "champ" }, h("span", null, titre), champ, sugg, aide ? h("p", { class: "aide" }, aide) : null);
+  };
   const dessiner = () => {
     vider(liste);
+    saisies.length = 0;
     copie.forEach((c, i) => {
       const nom = h("input", { class: "saisie", value: c.nom, placeholder: "Prénom", "aria-label": "Prénom du commercial " + (i + 1) });
       nom.addEventListener("input", () => { c.nom = nom.value; });
-      const depart = h("input", { class: "saisie", type: "search", value: c.depart ? c.depart.label : "", placeholder: "Adresse de départ (agence, domicile)", "aria-label": "Adresse de départ de " + (c.nom || "ce commercial") });
-      const sugg = h("div", { class: "groupe-liste", hidden: true });
-      let demande = 0;
-      depart.addEventListener("input", plusTard(async () => {
-        const q = depart.value.trim(), n = ++demande;
-        vider(sugg);
-        if (q.length < 3) { sugg.hidden = true; return; }
-        let l = [];
-        try { l = await chercherLieux(q, 4); } catch (e) { l = []; }
-        if (n !== demande) return;
-        l.forEach((x) => sugg.appendChild(h("button", { class: "ligne", type: "button", onclick: () => { c.depart = { label: x.label, lat: x.lat, lon: x.lon }; depart.value = x.label; sugg.hidden = true; } }, icone("position"), h("span", null, x.label))));
-        sugg.hidden = !sugg.firstChild;
-      }, 250));
       const debut = h("input", { class: "saisie", type: "time", step: 900, value: c.debut || "08:30", "aria-label": "Début de journée" });
       debut.addEventListener("change", () => { c.debut = debut.value || "08:30"; });
       const fin = h("input", { class: "saisie", type: "time", step: 900, value: c.fin || "18:30", "aria-label": "Fin de journée" });
       fin.addEventListener("change", () => { c.fin = fin.value || "18:30"; });
+      const habituel = h("div", { class: "segments", role: "group", "aria-label": "Départ habituel" + (c.nom ? " de " + c.nom : "") });
+      const dessinerHabituel = () => {
+        vider(habituel);
+        LIEUX.forEach(([k, t]) => habituel.appendChild(h("button", { type: "button", "aria-pressed": String(c.habituel === k), onclick: () => { c.habituel = k; dessinerHabituel(); } }, t)));
+      };
+      dessinerHabituel();
       liste.appendChild(h("div", { class: "campagne", style: { background: "var(--remplissage-2)" } },
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, nom, h("button", { class: "btn btn-rond btn-texte btn-danger", type: "button", "aria-label": "Retirer " + (c.nom || "ce commercial"),
           onclick: () => { copie.splice(i, 1); dessiner(); } }, icone("poubelle"))),
-        depart, sugg,
+        champAdresse(c, "agence", "Agence"),
+        champAdresse(c, "domicile", "Domicile", "Pour les jours où il part de chez lui. L'adresse reste sur cet appareil."),
+        h("div", { class: "champ" }, h("span", null, "Départ habituel"), habituel, h("p", { class: "aide" }, "Chaque jour de l'agenda peut partir de l'autre lieu, et rentrer à l'un ou à l'autre.")),
         h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Début"), debut), h("label", { class: "champ" }, h("span", null, "Fin"), fin))));
     });
-    liste.appendChild(h("button", { class: "btn", type: "button", onclick: () => { copie.push({ id: nouvelId("v"), nom: "", depart: null, debut: "08:30", fin: "18:30" }); dessiner(); const champs = $$("input[aria-label^='Prénom du commercial']", liste); if (champs.length) champs[champs.length - 1].focus(); } }, icone("plus"), "Ajouter un commercial"));
+    liste.appendChild(h("button", { class: "btn", type: "button", onclick: () => { copie.push({ id: nouvelId("v"), nom: "", agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30" }); dessiner(); const champs = $$("input[aria-label^='Prénom du commercial']", liste); if (champs.length) champs[champs.length - 1].focus(); } }, icone("plus"), "Ajouter un commercial"));
   };
   dessiner();
   const ok = await dialogue("L'équipe", h("div", { style: { display: "grid", gap: "16px" } },
-    h("p", { class: "aide" }, "Les commerciaux qui vont aux rendez-vous, avec leur point de départ et leurs heures. Les appelants passent les campagnes de phoning."),
+    h("p", { class: "aide" }, "Les commerciaux qui vont aux rendez-vous : leur agence, leur domicile s'ils partent parfois de chez eux, et leurs heures. Les appelants passent les campagnes de phoning."),
     h("div", { class: "champ" }, h("span", null, "Commerciaux"), liste),
     h("label", { class: "champ" }, h("span", null, "Appelants"), appelants)),
-    [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => copie.some((c) => !c.nom.trim()) ? "Chaque commercial a besoin d'un prénom." : null }]);
+    [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => {
+      if (copie.some((c) => !c.nom.trim())) return "Chaque commercial a besoin d'un prénom.";
+      const enSuspens = saisies.find((s) => s.champ.value.trim() && (!s.c[s.cle] || s.c[s.cle].label !== s.champ.value.trim()));
+      if (enSuspens) return "Choisissez l'adresse « " + enSuspens.titre.toLowerCase() + " » de " + (enSuspens.c.nom.trim() || "ce commercial") + " dans la liste proposée.";
+      return null;
+    } }]);
   if (!ok) return;
   const gardes = new Set(copie.map((c) => c.id));
   const retires = etat.equipe.commerciaux.filter((c) => !gardes.has(c.id));
@@ -5192,8 +5307,9 @@ function exporterJournee(plan, hor) {
   const lignes = plan.points.map((x, k) => {
     const leg = k > 0 ? plan.legs[k - 1] : null, hx = hor.points[k] || {}, prec = k > 0 ? plan.points[k - 1] : null;
     const trajet = leg ? dureeTexte(leg.duree) + ", " + fmt1.format(leg.distance) + " km" + (leg.estime ? " (estimé)" : "") : "";
-    if (x.type === "depart") return ["D", hx.partir !== null && hx.partir !== undefined ? heureTexte(hx.partir) : "", "Départ", x.label || "", x.label || "", "", "", "", "", ""];
-    if (x.type === "retour") return ["A", hx.arrivee !== undefined ? heureTexte(hx.arrivee) : "", "Retour", x.label || "", x.label || "", "", "", "", trajet, prec ? lienItineraire(prec, x) : ""];
+    const lieu = x.lieu === "domicile" ? " (domicile)" : x.lieu === "agence" ? " (agence)" : "";
+    if (x.type === "depart") return ["D", hx.partir !== null && hx.partir !== undefined ? heureTexte(hx.partir) : "", "Départ" + lieu, x.label || "", x.label || "", "", "", "", "", ""];
+    if (x.type === "retour") return ["A", hx.arrivee !== undefined ? heureTexte(hx.arrivee) : "", "Retour" + lieu, x.label || "", x.label || "", "", "", "", trajet, prec ? lienItineraire(prec, x) : ""];
     const r = x.rdv;
     return [String(++n), heureTexte(minutesDe(r.heure)), r.type === "visite" ? "Visite" : "Rendez-vous", r.titre, r.adresse || [r.cp, r.ville].filter(Boolean).join(" "), r.tel, dureeTexte(r.duree), r.note || "", trajet, prec ? lienItineraire(prec, x) : ""];
   }).concat(plan.sansPosition.map((r) => ["", heureTexte(minutesDe(r.heure)), "Rendez-vous", r.titre, r.adresse || [r.cp, r.ville].filter(Boolean).join(" "), r.tel, dureeTexte(r.duree), r.note || "", "Pas placé sur la carte", ""]));
@@ -5665,9 +5781,12 @@ function prospectsExemple() {
 }
 function equipeEtAgendaExemple() {
   const al = alea(21);
-  const camille = { id: "v-exemple-1", nom: "Camille", depart: { label: "Agence de Caen (exemple)", lat: 49.1829, lon: -0.3707 }, debut: "08:30", fin: "18:30" };
-  const hugo = { id: "v-exemple-2", nom: "Hugo", depart: { label: "Bayeux (exemple)", lat: 49.2765, lon: -0.7024 }, debut: "08:30", fin: "18:00" };
+  const agence = { label: "Agence de Caen (exemple)", lat: 49.1829, lon: -0.3707 };
+  const camille = { id: "v-exemple-1", nom: "Camille", agence: Object.assign({}, agence), domicile: { label: "Domicile à Ouistreham (exemple)", lat: 49.2794, lon: -0.2589 }, habituel: "agence", debut: "08:30", fin: "18:30" };
+  const hugo = { id: "v-exemple-2", nom: "Hugo", agence: Object.assign({}, agence), domicile: { label: "Domicile à Bayeux (exemple)", lat: 49.2765, lon: -0.7024 }, habituel: "domicile", debut: "08:30", fin: "18:00" };
+  const base = (com) => lieuDe(com, lieuHabituel(com));
   etat.equipe = { commerciaux: [camille, hugo], appelants: ["Inès", "Nathan"] };
+  etat.journees = {};
   // La campagne : les créations de moins d'un an avec un téléphone, réparties par secteur.
   const cibles = etat.prospects.filter((p) => p.tel && p.mois !== null && p.mois < 12).sort((a, b) => b.score - a.score).slice(0, 72);
   const c = { id: "c-exemple", nom: "Créations récentes, Calvados", creeLe: new Date(Date.now() - 3 * 86400000).toISOString(), objectif: 10, appelants: ["Inès", "Nathan"], facon: "secteur",
@@ -5699,20 +5818,20 @@ function equipeEtAgendaExemple() {
   const loin = (p, x) => km(p.lat, p.lon, x.lat, x.lon);
   // Chaque rendez-vous pris au phoning va au commercial le plus proche ; le reste de ses journées se remplit autour.
   const reserves = new Map([[camille.id, []], [hugo.id, []]]);
-  pris.forEach((p) => reserves.get(loin(p, camille.depart) <= loin(p, hugo.depart) ? camille.id : hugo.id).push(p));
+  pris.forEach((p) => reserves.get(loin(p, base(camille)) <= loin(p, base(hugo)) ? camille.id : hugo.id).push(p));
   const utilises = new Set();
   const modeles = [["09:30", "11:00", "14:30"], ["10:00", "14:00", "16:00"], ["09:00", "15:30"]];
   const rdvs = [];
   jours.forEach((d, j) => [camille, hugo].forEach((com, k) => {
     const heures = modeles[(j + k) % modeles.length];
     const reserve = reserves.get(com.id).filter((p) => !utilises.has(p.id));
-    const voisins = autres.filter((p) => !utilises.has(p.id)).sort((a, b) => loin(a, com.depart) - loin(b, com.depart)).slice(0, 40);
+    const voisins = autres.filter((p) => !utilises.has(p.id)).sort((a, b) => loin(a, base(com)) - loin(b, base(com))).slice(0, 40);
     const ancre = reserve[0] || voisins[Math.floor(al() * Math.min(12, voisins.length))];
     if (!ancre) return;
     const autour = reserve.slice(1).concat(voisins).filter((p) => p !== ancre).sort((a, b) => loin(a, ancre) - loin(b, ancre));
     const choisis = [ancre].concat(autour.slice(0, heures.length - 1));
     // Dans l'ordre de passage le plus court depuis le départ.
-    const ordre = ordreCourt([[com.depart.lat, com.depart.lon]].concat(choisis.map((p) => [p.lat, p.lon])), true).slice(1).map((x) => choisis[x - 1]);
+    const ordre = ordreCourt([[base(com).lat, base(com).lon]].concat(choisis.map((p) => [p.lat, p.lon])), true).slice(1).map((x) => choisis[x - 1]);
     ordre.forEach((p, i) => {
       utilises.add(p.id);
       rdvs.push({ id: "r-exemple-" + rdvs.length, type: "rdv", date: d, heure: heures[i], duree: 60, commercial: com.id, prospectId: p.id, titre: nomAffiche(p), adresse: p.adresse, cp: p.cp, ville: p.ville, tel: p.tel,

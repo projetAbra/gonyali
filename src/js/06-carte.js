@@ -265,13 +265,15 @@ const carte = {
     const plan = this._planJournee;
     if (!plan) return [];
     const groupes = [];
+    const depart = plan.points.find((x) => x.type === "depart");
+    const nomLieu = (x) => (x.lieu === "domicile" ? "Domicile" : x.lieu === "agence" ? "Agence" : "Départ");
     plan.points.forEach((x) => {
-      if (x.type === "retour") return;
-      const texte = x.type === "depart" ? "Départ" : heureTexte(minutesDe(x.rdv.heure));
+      if (x.type === "retour" && (!depart || depart.lieu === x.lieu || km(depart.lat, depart.lon, x.lat, x.lon) < .3)) return;
+      const texte = x.type === "depart" ? nomLieu(x) : x.type === "retour" ? "Retour, " + nomLieu(x).toLowerCase() : heureTexte(minutesDe(x.rdv.heure));
       const px = this.map.latLngToLayerPoint([x.lat, x.lon]);
       const voisin = groupes.find((gr) => gr.px.distanceTo(px) < 64);
       if (voisin) { voisin.textes.push(texte); voisin.points.push(x); if (voisin.classe !== "bout" && x.type === "rdv") voisin.classe = "rdv"; return; }
-      groupes.push({ lat: x.lat, lon: x.lon, px, textes: [texte], points: [x], classe: x.type === "depart" ? "bout" : x.type === "visite" ? "visite" : "rdv" });
+      groupes.push({ lat: x.lat, lon: x.lon, px, textes: [texte], points: [x], classe: x.type === "depart" || x.type === "retour" ? "bout" : x.type === "visite" ? "visite" : "rdv" });
     });
     const g = L.layerGroup(), marqueurs = [];
     groupes.forEach((gr) => {

@@ -105,6 +105,8 @@ svg.ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor
 .segments button { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
   background: none; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--texte); }
 .segments button svg.ic { width: 16px; height: 16px; opacity: .8; }
+.segments button[aria-pressed="true"] { background: var(--plein); box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
+.choix-journee { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 0 4px; }
 .segments .pouce { position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; border-radius: 8px; background: var(--plein); box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
 .puces { display: flex; gap: 6px; flex-wrap: wrap; }
 .puce { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 980px; background: var(--remplissage);

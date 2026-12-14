@@ -68,7 +68,8 @@ const etat = {
   filtres: null, zone: null, selection: [], groupes: null, couleur: "statut", tri: "priorite",
   campagnes: [],        // { id, nom, creeLe, objectif, appelants: [], facon, ids: [], attribution: { id: appelant } }
   rdvs: [],             // { id, type, date, heure, duree, commercial, prospectId, titre, adresse, cp, ville, tel, lat, lon, note, statut, source, campagne }
-  equipe: { commerciaux: [], appelants: [] },  // commerciaux : { id, nom, depart: { label, lat, lon }, debut, fin }
+  equipe: { commerciaux: [], appelants: [] },  // commerciaux : { id, nom, agence, domicile ({ label, lat, lon }), habituel, debut, fin }
+  journees: {},         // « commercial|AAAA-MM-JJ » : { depart: "agence" ou "domicile", retour: idem }, le choix d'une journée
   agenda: { commercial: "", date: "" }
 };
 function filtresVides() {
@@ -313,14 +314,52 @@ function supprimerCampagne(c) {
 }
 
 /* ---------- L'équipe et les rendez-vous ---------- */
-const enregistrerAgenda = plusTard(() => { stock.ecrire("rdvs", etat.rdvs); stock.ecrire("equipe", etat.equipe); }, 300);
+const enregistrerAgenda = plusTard(() => { stock.ecrire("rdvs", etat.rdvs); stock.ecrire("equipe", etat.equipe); stock.ecrire("journees", etat.journees); }, 300);
 function commercialDe(id) { return etat.equipe.commerciaux.find((c) => c.id === id) || null; }
 function commercialParNom(nom, creer) {
   const n = normaliser(nom);
   if (!n) return null;
   let c = etat.equipe.commerciaux.find((x) => normaliser(x.nom) === n);
-  if (!c && creer) { c = { id: nouvelId("v"), nom: majuscule(String(nom).trim()), depart: null, debut: "08:30", fin: "18:30" }; etat.equipe.commerciaux.push(c); }
+  if (!c && creer) { c = { id: nouvelId("v"), nom: majuscule(String(nom).trim()), agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30" }; etat.equipe.commerciaux.push(c); }
   return c;
+}
+/* Les lieux d'un commercial : son agence et son domicile. Chaque journée part de l'un et rentre à l'un des deux ;
+   sans choix pour ce jour-là, c'est son lieu habituel. */
+const LIEUX = [["agence", "Agence"], ["domicile", "Domicile"]];
+const lieuDe = (c, type) => (type === "domicile" ? c.domicile : type === "agence" ? c.agence : null) || null;
+function lieuHabituel(c) {
+  if (c.habituel === "domicile" && c.domicile) return "domicile";
+  return c.agence ? "agence" : c.domicile ? "domicile" : "";
+}
+function choixJournee(c, date) {
+  const j = etat.journees[c.id + "|" + date] || {}, defaut = lieuHabituel(c);
+  const valable = (t) => (t && lieuDe(c, t) ? t : "");
+  const depart = valable(j.depart) || defaut;
+  return { depart, retour: valable(j.retour) || depart, choisi: !!(j.depart || j.retour) };
+}
+function lieuxJournee(c, date) {
+  const ch = choixJournee(c, date);
+  const avec = (t) => { const l = lieuDe(c, t); return l ? Object.assign({ type: t }, l) : null; };
+  return { depart: avec(ch.depart), retour: avec(ch.retour), choix: ch };
+}
+function changerJournee(c, date, champs) {
+  const k = c.id + "|" + date;
+  etat.journees[k] = Object.assign({}, etat.journees[k] || {}, champs);
+  enregistrerAgenda();
+  recalculer("agenda");
+}
+// Les fiches d'équipe d'avant (un seul point de départ) deviennent une agence.
+function normaliserEquipe() {
+  etat.equipe.commerciaux.forEach((c) => {
+    if (c.depart && !c.agence && !c.domicile) c.agence = c.depart;
+    delete c.depart;
+    if (c.agence === undefined) c.agence = null;
+    if (c.domicile === undefined) c.domicile = null;
+    if (!c.habituel) c.habituel = c.agence ? "agence" : "domicile";
+  });
+  // Les choix des journées passées depuis plus d'un mois ne servent plus.
+  const limite = ajouterJours(aujourdhui(), -31);
+  Object.keys(etat.journees).forEach((k) => { if (k.slice(-10) < limite) delete etat.journees[k]; });
 }
 const triRdv = (a, b) => (a.date + a.heure).localeCompare(b.date + b.heure);
 function rdvsDu(commercialId, date) {
@@ -397,6 +436,7 @@ async function enregistrerTout() {
   await stock.ecrire("campagnes", etat.campagnes);
   await stock.ecrire("rdvs", etat.rdvs);
   await stock.ecrire("equipe", etat.equipe);
+  await stock.ecrire("journees", etat.journees);
   await stock.ecrire("reglages", { prioritaires: etat.prioritaires, exclusions: etat.exclusions, exemple: etat.exemple, couleur: etat.couleur, tri: etat.tri, agenda: etat.agenda });
   return ok;
 }
@@ -405,6 +445,8 @@ async function chargerTout() {
   etat.campagnes = (await stock.lire("campagnes")) || [];
   etat.rdvs = (await stock.lire("rdvs")) || [];
   etat.equipe = (await stock.lire("equipe")) || { commerciaux: [], appelants: [] };
+  etat.journees = (await stock.lire("journees")) || {};
+  normaliserEquipe();
   const r = (await stock.lire("reglages")) || {};
   etat.prioritaires = r.prioritaires || null; etat.exclusions = r.exclusions || null; etat.exemple = !!r.exemple;
   etat.couleur = r.couleur || "statut"; etat.tri = r.tri || "priorite"; etat.agenda = r.agenda || { commercial: "", date: "" };
@@ -420,7 +462,7 @@ async function toutEffacer() {
   await stock.effacer();
   etat.prospects = []; etat.parId = new Map(); etat.etats = {}; etat.imports = []; etat.prioritaires = null; etat.exclusions = null;
   etat.zone = null; etat.groupes = null; etat.exemple = false; etat.filtres = filtresVides();
-  etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.agenda = { commercial: "", date: "" };
+  etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.journees = {}; etat.agenda = { commercial: "", date: "" };
   idsCampagne.clear();
 }
 

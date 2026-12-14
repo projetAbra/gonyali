@@ -255,20 +255,35 @@ def parcours(page, url, suffixe, mobile):
     apropos = {r[0]: r[1] for r in wb["À propos"].iter_rows(values_only=True)}
     assert "Pensé et conçu par Serhat ERKUL" in apropos["Outil"], apropos
 
-    # L'agenda : le commercial créé au téléphone reçoit son point de départ, sa journée se calcule.
+    # L'agenda : le commercial créé au téléphone reçoit son agence et son domicile, sa journée se calcule.
     page.locator("#o-agenda").click()
     deplier(page, mobile)
     va = page.locator("#v-agenda")
-    expect(va).to_contain_text("Sans point de départ pour Camille")
+    expect(va).to_contain_text("Sans agence ni domicile pour Camille")
     va.get_by_role("button", name="Le régler").click()
-    dlg.get_by_label("Adresse de départ de Camille").fill("1 rue du Port Cherbourg")
-    dlg.locator("button.ligne").first.click()
+    dlg.get_by_label("Adresse de l'agence de Camille").fill("1 rue du Port Cherbourg")
+    dlg.locator("button.ligne", has_text="1 rue du Port Cherbourg").click()
+    dlg.get_by_label("Adresse du domicile de Camille").fill("12 rue de la Paix Cherbourg")
+    dlg.locator("button.ligne", has_text="12 rue de la Paix Cherbourg").click()
+    expect(dlg.get_by_role("group", name="Départ habituel de Camille").get_by_role("button", name="Agence")).to_have_attribute("aria-pressed", "true")
     dlg.get_by_role("button", name="Enregistrer").click()
     expect(page.get_by_text("Équipe enregistrée.")).to_be_visible()
     deplier(page, mobile)
-    expect(va.locator(".frise")).to_contain_text("Départ")
+    frise = va.locator(".frise")
+    expect(frise).to_contain_text(re.compile(r"Départ de l.agence"))
+    expect(frise).to_contain_text(re.compile(r"Retour à l.agence"))
     expect(va.locator(".frise li.rdv")).to_have_count(1)
-    expect(va.locator(".frise")).to_contain_text("Retour")
+    expect(va.locator(".entete-vue .indic")).not_to_contain_text("estimé", timeout=10000)
+    # Un jour où il part de chez lui : départ du domicile, puis retour à l'agence.
+    va.get_by_role("group", name="Départ de la journée").get_by_role("button", name="Domicile").click()
+    deplier(page, mobile)
+    expect(frise).to_contain_text("Départ du domicile")
+    expect(frise).to_contain_text("Retour au domicile")
+    va.get_by_role("group", name="Retour de la journée").get_by_role("button", name="Agence").click()
+    deplier(page, mobile)
+    expect(frise).to_contain_text("Départ du domicile")
+    expect(frise).to_contain_text(re.compile(r"Retour à l.agence"))
+    expect(va.get_by_role("group", name="Retour de la journée").get_by_role("button", name="Agence")).to_have_attribute("aria-pressed", "true")
     expect(va.locator(".entete-vue .indic")).to_contain_text("de route", timeout=10000)
     expect(va.locator(".entete-vue .indic")).not_to_contain_text("estimé", timeout=10000)
     page.wait_for_timeout(1500)
@@ -277,6 +292,8 @@ def parcours(page, url, suffixe, mobile):
     assert re.match(r"^Gonyali journee Camille \d{4}-\d{2}-\d{2}\.xlsx$", nom), nom
     lignes = list(wb["Journée"].iter_rows(min_row=2, values_only=True))
     assert [l[0] for l in lignes] == ["D", "1", "A"] and lignes[1][1] == "10 h" and lignes[1][2] == "Rendez-vous", lignes
+    assert lignes[0][2] == "Départ (domicile)" and lignes[0][3] == "12 rue de la Paix Cherbourg", lignes[0]
+    assert lignes[2][2] == "Retour (agence)" and lignes[2][3] == "1 rue du Port Cherbourg", lignes[2]
     lien = va.get_by_role("link", name=re.compile("Google Maps"))
     expect(lien.first).to_have_attribute("href", re.compile(r"^https://www\.google\.com/maps/dir/\?api=1&travelmode=driving&origin="))
 

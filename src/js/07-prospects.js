@@ -362,7 +362,7 @@ function reglageZone() {
     ajouter(r, [h("div", { class: "ligne-reglage" }, h("span", null, "Zone tracée au lasso"), h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer"))]);
   } else if (carte.lieu) {
     const l = carte.lieu;
-    ajouter(r, [h("div", { class: "ligne-reglage" }, h("b", null, l.label), h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer", onclick: () => { carte.lieu = null; if (carte.lieuCouche) carte.lieuCouche.remove(); reglageZone(); } }, icone("croix"))),
+    ajouter(r, [h("div", { class: "ligne-reglage" }, h("b", null, l.titre || l.label), h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer", onclick: () => { carte.lieu = null; if (carte.lieuCouche) carte.lieuCouche.remove(); reglageZone(); } }, icone("croix"))),
       h("div", { class: "actions" },
         h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.zoneRayon([l.lat, l.lon], 10, l.ville || l.label) }, icone("rayon"), "10 km autour"),
         h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.zoneTemps([l.lat, l.lon], 20, l.ville || l.label) }, icone("temps"), "20 min de route"))]);
@@ -373,23 +373,57 @@ function reglageZone() {
 }
 
 /* ---------- La recherche sur la carte : des prospects et des lieux ---------- */
+// Les lieux de l'équipe, sans doublon : les agences, et le domicile de chaque commercial.
+function lieuxEquipe() {
+  const l = [];
+  etat.equipe.commerciaux.forEach((c) => LIEUX.forEach(([k]) => {
+    const x = lieuDe(c, k);
+    if (!x) return;
+    const deja = l.find((y) => km(y.lat, y.lon, x.lat, x.lon) < .05);
+    if (deja) { if (k === "agence" && deja.cle === "agence" && !deja.noms.includes(c.nom)) deja.noms.push(c.nom); return; }
+    l.push({ cle: k, noms: [c.nom], label: x.label, lat: x.lat, lon: x.lon, type: "equipe" });
+  }));
+  return l.map((x) => Object.assign(x, {
+    titre: x.cle === "agence" ? "Agence de " + enListe(x.noms) : "Domicile de " + x.noms[0],
+    // Le nom du lieu tel qu'il suit « de » : « à moins de 10 km de l'agence de Camille », « de chez Hugo ».
+    ville: x.cle === "agence" ? "l'agence de " + enListe(x.noms) : "chez " + x.noms[0]
+  }));
+}
 function preparerRechercheLieu() {
   const champ = $("#i-lieu"), liste = $("#l-lieu"), form = $("#f-lieu");
   let demande = 0;
   const fermer = () => { liste.hidden = true; vider(liste); };
+  const choisirLieu = (l) => { fermer(); champ.value = l.titre || l.label; carte.lieu = l; carte.epingler(l); reglageZone(); };
+  const montrerEquipe = (q) => {
+    const l = lieuxEquipe().filter((x) => !q || normaliser(x.titre + " " + x.label).includes(q));
+    if (!l.length) return;
+    liste.appendChild(h("li", { class: "titre-section", role: "presentation" }, "Lieux de l'équipe"));
+    l.forEach((x) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "equipe", onclick: () => choisirLieu(x) }, x.titre, h("small", null, x.label)))));
+  };
+  champ.addEventListener("focus", () => {
+    if (champ.value.trim()) return;
+    vider(liste);
+    montrerEquipe("");
+    liste.hidden = !liste.firstChild;
+  });
   const chercher = plusTard(async () => {
     const q = champ.value.trim();
     const n = ++demande;
     if (q.length < 2) { fermer(); return; }
     const mots = normaliser(q).split(" ");
+    const equipe = lieuxEquipe().filter((x) => mots.every((m) => normaliser(x.titre + " " + x.label).includes(m)));
     const locaux = etat.prospects.filter((p) => mots.every((m) => p.cherche.includes(m))).slice(0, 4);
     let lieux = [];
     if (q.length >= 3) { try { lieux = await chercherLieux(q, 5); } catch (e) { lieux = []; } }
     if (n !== demande) return;
     vider(liste);
+    if (equipe.length) {
+      liste.appendChild(h("li", { class: "titre-section", role: "presentation" }, "Lieux de l'équipe"));
+      equipe.forEach((x) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "equipe", onclick: () => choisirLieu(x) }, x.titre, h("small", null, x.label)))));
+    }
     if (lieux.length) {
       liste.appendChild(h("li", { class: "titre-section", role: "presentation" }, "Lieux"));
-      lieux.forEach((l) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "lieu", onclick: () => { fermer(); champ.value = l.label; carte.lieu = l; carte.epingler(l); reglageZone(); } },
+      lieux.forEach((l) => liste.appendChild(h("li", null, h("button", { type: "button", "data-type": "lieu", onclick: () => choisirLieu(l) },
         l.label, h("small", null, l.contexte || l.type)))));
     }
     if (locaux.length) {

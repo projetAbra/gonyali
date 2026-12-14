@@ -113,8 +113,9 @@ function exporterJournee(plan, hor) {
   const lignes = plan.points.map((x, k) => {
     const leg = k > 0 ? plan.legs[k - 1] : null, hx = hor.points[k] || {}, prec = k > 0 ? plan.points[k - 1] : null;
     const trajet = leg ? dureeTexte(leg.duree) + ", " + fmt1.format(leg.distance) + " km" + (leg.estime ? " (estimé)" : "") : "";
-    if (x.type === "depart") return ["D", hx.partir !== null && hx.partir !== undefined ? heureTexte(hx.partir) : "", "Départ", x.label || "", x.label || "", "", "", "", "", ""];
-    if (x.type === "retour") return ["A", hx.arrivee !== undefined ? heureTexte(hx.arrivee) : "", "Retour", x.label || "", x.label || "", "", "", "", trajet, prec ? lienItineraire(prec, x) : ""];
+    const lieu = x.lieu === "domicile" ? " (domicile)" : x.lieu === "agence" ? " (agence)" : "";
+    if (x.type === "depart") return ["D", hx.partir !== null && hx.partir !== undefined ? heureTexte(hx.partir) : "", "Départ" + lieu, x.label || "", x.label || "", "", "", "", "", ""];
+    if (x.type === "retour") return ["A", hx.arrivee !== undefined ? heureTexte(hx.arrivee) : "", "Retour" + lieu, x.label || "", x.label || "", "", "", "", trajet, prec ? lienItineraire(prec, x) : ""];
     const r = x.rdv;
     return [String(++n), heureTexte(minutesDe(r.heure)), r.type === "visite" ? "Visite" : "Rendez-vous", r.titre, r.adresse || [r.cp, r.ville].filter(Boolean).join(" "), r.tel, dureeTexte(r.duree), r.note || "", trajet, prec ? lienItineraire(prec, x) : ""];
   }).concat(plan.sansPosition.map((r) => ["", heureTexte(minutesDe(r.heure)), "Rendez-vous", r.titre, r.adresse || [r.cp, r.ville].filter(Boolean).join(" "), r.tel, dureeTexte(r.duree), r.note || "", "Pas placé sur la carte", ""]));

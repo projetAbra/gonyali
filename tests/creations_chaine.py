@@ -167,6 +167,12 @@ def principal():
     t25 = json.load(open(os.path.join(sortie1, "etat", "naf2025-vers-naf2008.json"), encoding="utf-8"))
     assert t25.get("56.11Y") == "56.10A", t25
 
+    # Le même stock reconstruit (la chaîne a changé) : les mêmes nouvelles, la même date de départ.
+    sortie_r = os.path.join(RACINE, "reconstruction")
+    construire(f1, "2026-12-05", s1, sortie1, sortie_r, mode="complet")
+    index_r, l_r = lire(os.path.join(sortie_r, "site"))
+    assert index_r["depuis"] == index["depuis"] and index_r["nouvelles"] == index["nouvelles"] and len(l_r) == len(l1), (index_r["depuis"], index_r["nouvelles"])
+
     # Édition 2, le 16 : pas de nouveau stock et pas de clé, rien à faire.
     sortie_q = os.path.join(RACINE, "quinzaine")
     env = dict(os.environ, INSEE_CLE="")

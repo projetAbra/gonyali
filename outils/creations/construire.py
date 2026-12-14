@@ -729,7 +729,11 @@ def principal():
     if mode == "auto":
         mode = "complet" if not index_prec or stock > index_prec.get("stock", "") or index_prec.get("format") != FORMAT else "quinzaine"
     dire("Édition du", edition, "; créations depuis le", periode, "; stock du", stock, "; passage", mode)
-    depuis = index_prec["edition"] if index_prec else moins_mois(stock, 1)
+    if index_prec and mode == "complet" and index_prec.get("stock") == stock and index_prec.get("depuis"):
+        # Une nouvelle construction du même stock (après un changement de la chaîne) : les nouvelles restent les mêmes.
+        depuis = index_prec["depuis"]
+    else:
+        depuis = index_prec["edition"] if index_prec else moins_mois(stock, 1)
 
     if mode == "complet":
         if fichiers is None:

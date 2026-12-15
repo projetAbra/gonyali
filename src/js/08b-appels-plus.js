@@ -283,8 +283,19 @@ function blocModeles(script, questions) {
     toast("Modèle « " + m.nom + " » repris : adaptez-le à votre offre.");
   })));
 }
-function membresPossibles() { return partage.espace ? partage.membres.map((m) => m.nom).filter(Boolean) : etat.equipe.appelants.slice(); }
+// Les appelants proposés : les téléprospecteurs d'abord, puis les membres de l'équipe, puis les autres.
+function membresPossibles(equipe) {
+  if (!partage.espace) return etat.equipe.appelants.slice();
+  const rang = (m) => (m.poste === "teleprospecteur" ? 0 : 2) + (equipe && m.equipe === equipe ? 0 : 1);
+  return partage.membres.slice().sort((a, b) => rang(a) - rang(b) || String(a.nom).localeCompare(String(b.nom), "fr")).map((m) => m.nom).filter(Boolean);
+}
 async function modifierCampagne(c) {
+  if (reserveEncadrement("Modifier une campagne")) return;
+  if (!gereEquipe(c.equipe || null)) { toast("Cette campagne est gérée par l'encadrement de l'équipe « " + nomEquipe(c.equipe) + " ».", "erreur"); return; }
+  const equipes = partageActif() ? equipesGerees() : [], bu = monNiveau() === "bu";
+  const choixEquipe = equipes.length ? h("select", { class: "saisie", "aria-label": "Équipe de la campagne" },
+    bu ? h("option", { value: "", selected: !c.equipe || null }, "Toute la BU") : null,
+    equipes.map((e) => h("option", { value: e.id, selected: e.id === c.equipe || null }, e.nom))) : null;
   const nom = h("input", { class: "saisie", value: c.nom, "aria-label": "Nom de la campagne" });
   const objectif = h("input", { class: "saisie", type: "number", min: 0, step: 1, value: c.objectif || 0, "aria-label": "Rendez-vous visés" });
   const parJour = h("input", { class: "saisie", type: "number", min: 0, step: 5, value: c.objectifAppels || 0, "aria-label": "Appels par jour et par appelant" });
@@ -297,6 +308,7 @@ async function modifierCampagne(c) {
   const rerepartir = h("input", { type: "checkbox" });
   const ok = await dialogue("Modifier la campagne", h("div", { style: { display: "grid", gap: "14px" } },
     h("label", { class: "champ" }, h("span", null, "Nom"), nom),
+    choixEquipe ? h("label", { class: "champ" }, h("span", null, "Équipe"), choixEquipe) : null,
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif), h("label", { class: "champ" }, h("span", null, "Appels par jour et par appelant"), parJour)),
     h("label", { class: "champ" }, h("span", null, "Appelants"), appelants),
     c.facon !== "partagee" ? h("label", { class: "ligne", style: { padding: "0" } }, rerepartir, h("span", null, "Répartir à nouveau les prospects jamais appelés entre ces appelants")) : null,
@@ -308,6 +320,7 @@ async function modifierCampagne(c) {
   const qui = appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
   const champs = { nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui,
     script: script.value.trim(), questions: questions.valeur() };
+  if (choixEquipe && choixEquipe.value !== (c.equipe || "")) champs.equipe = choixEquipe.value;
   if (ajout.checked && nouveaux.length) {
     champs.ids = c.ids.concat(nouveaux.map((p) => p.id));
     champs.attribution = Object.assign({}, c.attribution, repartir(nouveaux, qui, qui.length > 1 ? c.facon : "partagee"));

@@ -9,15 +9,31 @@ function debutPeriode(k) {
   const jour = ajouterJours(aujourdhui(), k === "jour" ? 0 : -(Number(k) - 1));
   return { iso: dateLocale(jour).toISOString(), jour };
 }
+// Ce que chacun voit : l'encadrement, toute l'équipe ; les IC et les téléprospecteurs, leurs propres chiffres
+// (leurs appels, les rendez-vous qu'ils ont pris, et ceux qu'ils ont reçus s'ils vont en rendez-vous).
+// L'encadrement voit son périmètre (toute la BU, une région, une équipe).
+function perimetrePilotage() {
+  if (estGerant()) {
+    const q = perimetreActuel();
+    if (q.tout) return null;
+    return { equipe: true, nomPerimetre: q.nom, commerciaux: new Set(etat.equipe.commerciaux.filter((c) => commercialDuPerimetre(c, q)).map((c) => c.id)),
+      appel: (a) => appelDuPerimetre(a, q), rdv: (r) => rdvDuPerimetre(r, q) };
+  }
+  const uid = monId(), nom = normaliser(monNom());
+  const commerciaux = new Set(etat.equipe.commerciaux.filter((c) => c.membre === uid || (!c.membre && nom && normaliser(c.nom) === nom)).map((c) => c.id));
+  return { uid, nom, commerciaux,
+    appel: (a) => (a.uid ? a.uid === uid : !!nom && normaliser(a.par || "") === nom),
+    rdv: (r) => commerciaux.has(r.commercial) || (!!nom && normaliser(r.prisPar || "") === nom) };
+}
 function chiffresPilotage(k) {
-  const d = debutPeriode(k), auj = aujourdhui();
+  const d = debutPeriode(k), auj = aujourdhui(), q = perimetrePilotage();
   const dans = (iso) => !d.iso || (iso || "") >= d.iso;
-  const appels = tousLesAppels((a) => !a.importe && dans(a.le));
-  const rdvs = etat.rdvs.filter((r) => r.type === "rdv" && r.source !== "outlook");
+  const appels = tousLesAppels((a) => !a.importe && dans(a.le) && (!q || q.appel(a)));
+  const rdvs = etat.rdvs.filter((r) => r.type === "rdv" && r.source !== "outlook" && (!q || q.rdv(r)));
   // Les rendez-vous que l'équipe a posés : au phoning ou à la main (pas ceux importés d'un fichier ou d'Outlook).
   const pris = rdvs.filter((r) => (r.source === "phoning" || r.source === "manuel" || (r.source === "exemple" && r.campagne)) && dans(r.creeLe));
-  const faits = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "fait" && (!d.jour || r.date >= d.jour) && r.date <= auj);
-  const ventes = etat.rdvs.filter((r) => r.resultat === "vendu" && dans(r.resultatLe || (r.date + "T12:00:00")));
+  const faits = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "fait" && (!d.jour || r.date >= d.jour) && r.date <= auj && (!q || q.rdv(r)));
+  const ventes = etat.rdvs.filter((r) => r.resultat === "vendu" && dans(r.resultatLe || (r.date + "T12:00:00")) && (!q || q.rdv(r)));
   const joints = appels.filter((a) => JOINTS.includes(a.issue)).length;
   // Les appelants : appels, joints, rendez-vous pris.
   const parAppelant = new Map();
@@ -28,12 +44,12 @@ function chiffresPilotage(k) {
   });
   const appelants = Array.from(parAppelant.values()).sort((a, b) => b.rdv - a.rdv || b.joints - a.joints || b.appels - a.appels);
   // Les commerciaux : à venir, faits, ventes, chiffre.
-  const commerciaux = etat.equipe.commerciaux.map((c) => {
+  const commerciaux = etat.equipe.commerciaux.filter((c) => !q || q.commerciaux.has(c.id)).map((c) => {
     const f = faits.filter((r) => r.commercial === c.id), v = ventes.filter((r) => r.commercial === c.id);
     return { c, avenir: rdvs.filter((r) => r.commercial === c.id && r.statut === "prevu" && r.date >= auj).length, pris: pris.filter((r) => r.commercial === c.id).length,
       faits: f.length, ventes: v.length, ca: v.reduce((s, r) => s + (Number(r.montant) || 0), 0), devis: etat.rdvs.filter((r) => r.commercial === c.id && r.resultat === "devis").length };
   }).filter((x) => x.avenir || x.pris || x.faits || x.ventes);
-  return { d, appels, joints, pris, faits, ventes, ca: ventes.reduce((s, r) => s + (Number(r.montant) || 0), 0), appelants, commerciaux };
+  return { d, appels, joints, pris, faits, ventes, ca: ventes.reduce((s, r) => s + (Number(r.montant) || 0), 0), appelants, commerciaux, perso: !!q && !q.equipe, nomPerimetre: q && q.nomPerimetre };
 }
 const fmtEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 function rendrePilotage() {
@@ -42,7 +58,11 @@ function rendrePilotage() {
   vider(v);
   const x = chiffresPilotage(pilotageUi.periode);
   ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Pilotage"),
-    h("p", { class: "aide" }, partage.espace ? "Toute l'activité de l'espace « " + partage.espace.nom + " », à jour en direct." : "L'activité enregistrée sur cet appareil. Avec l'espace d'équipe, celle de toute l'équipe.")));
+    h("p", { class: "aide" }, x.perso ? "Vos chiffres dans l'espace « " + partage.espace.nom + " », à jour en direct : vos appels, les rendez-vous que vous avez pris ou reçus."
+      : x.nomPerimetre ? "L'activité de « " + x.nomPerimetre + " », à jour en direct."
+        : partage.espace ? "Toute l'activité de l'espace « " + partage.espace.nom + " », à jour en direct." : "L'activité enregistrée sur cet appareil. Avec l'espace d'équipe, celle de toute l'équipe.")));
+  const choixPerimetre = selecteurPerimetre();
+  if (choixPerimetre) v.appendChild(choixPerimetre);
   v.appendChild(h("div", { class: "segments", role: "group", "aria-label": "Période" }, PERIODES.map(([k, t]) =>
     h("button", { type: "button", "aria-pressed": String(pilotageUi.periode === k), onclick: () => { pilotageUi.periode = k; rendrePilotage(); } }, t))));
   const taux = (a, b) => (b ? fmtPct.format(a / b) : "0 %");

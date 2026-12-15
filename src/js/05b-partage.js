@@ -14,13 +14,14 @@ const DUREE_VERROU = 180000;   // une entreprise reste réservée trois minutes,
 
 const partage = {
   session: null,       // { access, refresh, expire, uid, email }
-  espace: null,        // { id, nom, role, nomMembre, code }
-  membres: [],         // [{ id, nom, email, role, vu_le }]
+  espace: null,        // { id, nom, role, poste, posteDemande, nomMembre, code }
+  membres: [],         // [{ id, nom, email, role, poste, poste_demande, vu_le }]
   curseur: null,       // { tx, n } : le dernier objet reçu
   decalage: 0,         // l'avance de l'horloge du serveur sur celle de l'appareil, en millisecondes
   sortants: new Map(), // « type|cle » : { type, cle, donnees, temps, v } en attente d'envoi
   verrous: new Map(),  // id d'entreprise : { par, nom, jusqua }
   agendas: new Map(),  // id du commercial : { lu, par } : la dernière lecture de son agenda Outlook publié, par n'importe quel membre
+  org: { regions: [], equipes: [] },  // les régions { id, nom } et les équipes { id, nom, region } de l'espace
   monVerrou: null,
   statut: "",          // « ok », « envoi », « reception », « hors-ligne », « erreur », « session »
   message: "",
@@ -44,10 +45,101 @@ function ilYa(quand) {
   return "le " + d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 }
 
+/* ---------- Les postes ----------
+   L'encadrement (direction et managers) lance les campagnes, fixe les objectifs, dessine les territoires et règle les modèles
+   d'équipe. Les IC et les téléprospecteurs appellent, prennent les rendez-vous et suivent leurs propres chiffres.
+   Le serveur refuse les objets d'encadrement venant d'un autre poste ; l'interface ne les propose pas. */
+const POSTES = [
+  { code: "directeur_bu", nom: "Directeur BU", famille: "direction", gerant: true },
+  { code: "directeur_regional", nom: "Directeur régional", famille: "direction", gerant: true },
+  { code: "manager_commercial", nom: "Manager commercial", famille: "terrain", gerant: true },
+  { code: "ic_terrain", nom: "IC terrain", famille: "terrain", gerant: false },
+  { code: "manager_vad", nom: "Manager VAD", famille: "vad", gerant: true },
+  { code: "ic_vad", nom: "IC VAD", famille: "vad", gerant: false },
+  { code: "manager_tmk", nom: "Manager TMK", famille: "tmk", gerant: true },
+  { code: "teleprospecteur", nom: "Téléprospecteur", famille: "tmk", gerant: false }
+];
+function posteInfo(code) { return POSTES.find((p) => p.code === code) || null; }
+function nomPoste(code) { const p = posteInfo(code); return p ? p.nom : "Poste à préciser"; }
+function monPoste() { return partageActif() ? partage.espace.poste || "" : ""; }
+function membreDe(idOuNom) {
+  if (!idOuNom) return null;
+  const n = normaliser(idOuNom);
+  return partage.membres.find((m) => m.id === idOuNom) || partage.membres.find((m) => normaliser(m.nom) === n) || null;
+}
+
+/* ---------- L'organisation : régions, équipes, et qui gère quoi ----------
+   La direction BU (administrateur ou directeur BU) gère tout l'espace ; un directeur régional les équipes de ses régions ;
+   un manager son équipe. Les IC et les téléprospecteurs ne gèrent rien. Le serveur applique les mêmes règles. */
+function niveauDe(role, poste) {
+  if (role === "admin" || poste === "directeur_bu") return "bu";
+  if (poste === "directeur_regional") return "region";
+  if (poste === "manager_commercial" || poste === "manager_vad" || poste === "manager_tmk") return "equipe";
+  return "";
+}
+// Hors espace d'équipe, chacun règle tout sur son appareil.
+function monNiveau() { return partageActif() ? niveauDe(partage.espace.role, partage.espace.poste) : "bu"; }
+function estGerant() { return monNiveau() !== ""; }
+function estAdmin() { return partageActif() && partage.espace.role === "admin"; }
+function equipeOrg(id) { return id ? partage.org.equipes.find((e) => e.id === id) || null : null; }
+function regionOrg(id) { return id ? partage.org.regions.find((r) => r.id === id) || null : null; }
+function nomEquipe(id) { const e = equipeOrg(id); return e ? e.nom : id ? "Équipe retirée" : "Toute la BU"; }
+function mesRegions() { return partageActif() ? partage.espace.regions || [] : []; }
+// Gérer une équipe (null : toute la BU).
+function gereEquipe(id) {
+  const n = monNiveau();
+  if (n === "bu") return true;
+  if (!id) return false;
+  if (n === "region") { const e = equipeOrg(id); return !!(e && e.region && mesRegions().includes(e.region)); }
+  if (n === "equipe") return partage.espace.equipe === id;
+  return false;
+}
+// Gérer un membre : son poste et son équipe.
+function gereMembre(m) {
+  if (!m || m.id === monId()) return false;
+  const n = monNiveau(), cible = niveauDe(m.role, m.poste);
+  if (n === "bu") return true;
+  if (n === "region") return cible !== "bu" && cible !== "region" && (!m.equipe || gereEquipe(m.equipe));
+  if (n === "equipe") return cible === "" && (!m.equipe || m.equipe === partage.espace.equipe);
+  return false;
+}
+function equipesGerees() { return partage.org.equipes.filter((e) => gereEquipe(e.id)); }
+// L'équipe d'un objet d'encadrement (campagne, objectif, territoire, réglage, vue) telle que l'appareil la connaît.
+const PORTEES = {
+  campagne: (cle) => { const c = campagneDe(cle); return c ? { equipe: c.equipe || "" } : null; }
+};
+// Ce qui peut partir vers l'espace : le serveur refuse le reste.
+function partageAutorise(type, cle) {
+  const n = monNiveau();
+  if (n === "bu") return true;
+  if (type === "liste") return false;
+  if (type === "equipe") return n !== "";
+  if (type === "vue" && String(cle).indexOf(monId() + ":") === 0) {
+    const v = PORTEES.vue ? PORTEES.vue(cle) : null;
+    if (!v || (v.portee || "moi") === "moi") return true;
+  }
+  if (["campagne", "objectif", "territoire", "reglage", "vue"].includes(type)) {
+    const x = PORTEES[type] ? PORTEES[type](cle) : null;
+    return x ? gereEquipe(x.equipe || null) : n !== "";
+  }
+  return true;
+}
+let dernierRefus = 0;
+function signalerRefus(n) {
+  if (!n || Date.now() - dernierRefus < 60000) return;
+  dernierRefus = Date.now();
+  toast(n > 1 ? n + " modifications sont réservées à l'encadrement : elles restent sur cet appareil." : "Une modification est réservée à l'encadrement : elle reste sur cet appareil.", "erreur");
+}
+function reserveEncadrement(quoi) {
+  if (estGerant()) return false;
+  toast((quoi || "Ce réglage") + " : c'est l'encadrement de l'espace qui s'en charge.", "erreur");
+  return true;
+}
+
 /* ---------- La mémoire de l'appareil ---------- */
 function etatPartageAGarder() {
   return { session: partage.session, espace: partage.espace, curseur: partage.curseur, decalage: partage.decalage, membres: partage.membres, derniere: partage.derniere,
-    agendas: Object.fromEntries(partage.agendas) };
+    agendas: Object.fromEntries(partage.agendas), org: partage.org };
 }
 function sauverPartageMaintenant() { return stock.ecrire("partage", etatPartageAGarder()); }
 const sauverPartage = plusTard(sauverPartageMaintenant, 400);
@@ -103,6 +195,7 @@ function entreeSortante(type, cle) {
 // « quand » permet de dater autrement (1 : ne remplir que ce que l'espace ne connaît pas encore).
 function partageNoter(type, cle, champs, quand) {
   if (!partageActif() || cle === undefined || cle === null || cle === "") return;
+  if (!partageAutorise(type, cle)) return;
   const v = valeursLocales(type, String(cle));
   if (!v) return;
   const s = entreeSortante(type, cle), t = quand || horloge();
@@ -119,6 +212,7 @@ function partageNoter(type, cle, champs, quand) {
 }
 function partageSupprimer(type, cle) {
   if (!partageActif()) return;
+  if (!partageAutorise(type, cle)) return;
   const s = entreeSortante(type, cle);
   s.donnees._supprime = true; s.temps._supprime = horloge(); s.v++;
   planifierEnvoi();
@@ -266,6 +360,7 @@ async function partageEnvoyer() {
       const versions = lot.map((s) => s.v), t0 = Date.now();
       const res = await appelRpc("envoyer", { p_espace: partage.espace.id, p_objets: lot.map((s) => ({ type: s.type, cle: s.cle, donnees: s.donnees, temps: s.temps })) });
       recalerHorloge(res && res.maintenant, t0, Date.now());
+      if (res && res.refuses) signalerRefus(res.refuses);
       lot.forEach((s, i) => { const k = s.type + "|" + s.cle, x = partage.sortants.get(k); if (x && x.v === versions[i]) partage.sortants.delete(k); });
       faits += lot.length;
       if (total > 400) progressionPartage("Envoi vers l'espace de l'équipe", Math.min(faits, total), total);
@@ -678,13 +773,58 @@ function finProgression() {
   anim.sortie(s, { y: 8 }).then(() => s.remove());
 }
 
+/* ---------- Le poste de chacun ---------- */
+// Un poste qui change (attribué par l'administrateur, ou choisi) : l'interface suit tout de suite.
+function posteChange(ancien, connu) {
+  if (connu && ancien !== partage.espace.poste) toast(partage.espace.poste ? "Votre poste : " + nomPoste(partage.espace.poste) + "." : "Votre poste est à préciser.");
+  if (appPrete && !$("#app").hidden) { recalculer("etat"); rendreOnglet(false); }
+}
+// Le choix d'un poste : les postes de terrain, de VAD et d'appel d'abord, l'encadrement ensuite.
+function selectPoste(valeur, o) {
+  o = o || {};
+  const opt = (p) => h("option", { value: p.code, selected: p.code === valeur || null }, p.nom);
+  const terrain = POSTES.filter((p) => !p.gerant), encadrement = POSTES.filter((p) => p.gerant);
+  return h("select", { class: "saisie" + (o.petit ? " select-poste" : ""), "aria-label": o.aria || "Poste" },
+    o.vide ? h("option", { value: "", selected: !valeur || null }, o.vide) : null,
+    h("optgroup", { label: o.libelleTerrain || "Terrain, VAD et appels" }, terrain.map(opt)),
+    o.sansEncadrement ? null : h("optgroup", { label: o.libelleEncadrement || "Encadrement" }, encadrement.map(opt)));
+}
+async function choisirMonPoste(code) {
+  if (!partageActif() || !code) return false;
+  const r = await appelRpc("choisir_mon_poste", { p_espace: partage.espace.id, p_poste: code });
+  if (r === "demande") {
+    partage.espace.posteDemande = code; sauverPartage();
+    toast("Votre demande (" + nomPoste(code) + ") part à l'administrateur de l'espace : il la confirmera.");
+  } else {
+    const ancien = partage.espace.poste;
+    partage.espace.poste = code; partage.espace.posteDemande = ""; sauverPartage();
+    if (ancien !== code) { toast("Votre poste : " + nomPoste(code) + "."); posteChange(ancien, false); }
+  }
+  actualiserMembres().catch(() => {});
+  return true;
+}
+// Un membre sans poste à son arrivée dans la nouvelle version : on le lui demande une fois, sans bloquer.
+let posteDemandeVu = false;
+function inviterAChoisirPoste() {
+  if (posteDemandeVu || !partageActif() || partage.espace.poste || partage.espace.posteDemande) return;
+  posteDemandeVu = true;
+  toast("Indiquez votre poste dans l'espace : l'application s'adapte à ce que vous faites.", null, { texte: "Choisir", fn: () => ouvrirEspaceConnecte() });
+}
+
 /* ---------- Entrer dans un espace, en sortir ---------- */
 async function actualiserMembres() {
   if (!partageActif()) return null;
   const x = await appelRpc("infos_espace", { p_espace: partage.espace.id });
   if (!x) { sortirDeLEspace("Vous ne faites plus partie de l'espace « " + partage.espace.nom + " ». Vos données restent sur cet appareil."); return null; }
+  // Ce qui change l'interface : mon rôle, mon poste, mon équipe, mes régions, l'organisation et les membres.
+  const signature = () => [partage.espace.role, partage.espace.poste || "", partage.espace.equipe || "", (partage.espace.regions || []).join(","),
+    JSON.stringify(partage.org), JSON.stringify(partage.membres.map((m) => [m.id, m.nom, m.role, m.poste, m.poste_demande, m.equipe, m.regions]))].join("|");
+  const avant = signature(), ancienPoste = partage.espace.poste || "", connu = !!partage.espace.posteConnu;
   partage.membres = x.membres || [];
-  Object.assign(partage.espace, { nom: x.nom, role: x.role, code: x.code || "", nomMembre: x.nom_membre || partage.espace.nomMembre });
+  Object.assign(partage.espace, { nom: x.nom, role: x.role, code: x.code || "", nomMembre: x.nom_membre || partage.espace.nomMembre,
+    poste: x.poste || "", posteDemande: x.poste_demande || "", posteConnu: true, equipe: x.equipe || "", regions: Array.isArray(x.regions) ? x.regions : [] });
+  partage.org = { regions: Array.isArray(x.org_regions) ? x.org_regions : [], equipes: Array.isArray(x.org_equipes) ? x.org_equipes : [] };
+  if (avant !== signature()) posteChange(ancienPoste, connu);
   recalerHorloge(x.maintenant, Date.now(), Date.now());
   sauverPartage();
   indiquerPartage();
@@ -714,7 +854,9 @@ function amorcerPartage() {
 async function entrerDansEspace(espace, ancienEspace) {
   const avaitDesDonnees = !etat.exemple && (etat.prospects.length || Object.keys(etat.etats).length || etat.rdvs.length || etat.campagnes.length);
   const meme = ancienEspace && ancienEspace === espace.id, autre = ancienEspace && ancienEspace !== espace.id;
-  partage.espace = { id: espace.id, nom: espace.nom, role: espace.role || "membre", nomMembre: espace.nom_membre || espace.nomMembre || "", code: espace.code || "" };
+  partage.espace = { id: espace.id, nom: espace.nom, role: espace.role || "membre", nomMembre: espace.nom_membre || espace.nomMembre || "", code: espace.code || "",
+    poste: espace.poste || "", posteDemande: espace.poste_demande || espace.posteDemande || "", equipe: espace.equipe || "", regions: espace.regions || [] };
+  if (!meme) partage.org = { regions: [], equipes: [] };
   partage.alerteSession = false;
   let ajouterLocal = false;
   if (meme) { /* reprise : rien à effacer */ }
@@ -765,6 +907,7 @@ function sortirDeLEspace(message) {
   liberer();
   direct.fermer(false);
   partage.espace = null; partage.membres = []; partage.curseur = null; partage.verrous.clear(); partage.agendas.clear();
+  partage.org = { regions: [], equipes: [] };
   partage.sortants.clear();
   sauverSortants(); sauverPartageMaintenant();
   indiquerPartage("");
@@ -822,7 +965,16 @@ async function ouvrirEspace(mode, code) {
     code: champTexte("Code d'invitation", { placeholder: "XXXX-XXXX-XXXX", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", value: code ? codeLisible(code) : "" }),
     nom: champTexte("Votre prénom", { placeholder: "Tel qu'il apparaîtra à l'équipe", autocomplete: "given-name", maxlength: 60 }),
     email: champTexte("E-mail", { type: "email", placeholder: "prenom.nom@entreprise.fr", autocomplete: "email", inputmode: "email" }),
-    mdp: champTexte("Mot de passe", { type: "password", autocomplete: "current-password", placeholder: "8 caractères au moins" })
+    mdp: champTexte("Mot de passe", { type: "password", autocomplete: "current-password", placeholder: "8 caractères au moins" }),
+    poste: { el: h("label", { class: "champ" }, h("span", null, "Votre poste")), i: null }
+  };
+  // Le poste : choisi à l'arrivée. En rejoignant, l'encadrement attend la confirmation de l'administrateur.
+  const preparerPoste = () => {
+    const avant = champs.poste.i ? champs.poste.i.value : choix === "creer" ? "directeur_bu" : "";
+    const sel = selectPoste(avant, { vide: choix === "rejoindre" ? "Choisissez votre poste" : null, aria: "Votre poste",
+      libelleEncadrement: choix === "rejoindre" ? "Encadrement, confirmé par l'administrateur" : "Encadrement" });
+    if (champs.poste.i) champs.poste.i.replaceWith(sel); else champs.poste.el.appendChild(sel);
+    champs.poste.i = sel;
   };
   const textes = { connexion: ["Se connecter", "Avec votre e-mail et votre mot de passe."],
     rejoindre: ["Rejoindre", "Avec le code ou le lien d'invitation reçu d'un membre de l'équipe."],
@@ -831,7 +983,8 @@ async function ouvrirEspace(mode, code) {
     vider(seg);
     Object.keys(textes).forEach((k) => seg.appendChild(h("button", { type: "button", "aria-pressed": String(k === choix), onclick: () => { choix = k; dessiner(); } }, textes[k][0])));
     vider(zone);
-    const liste = choix === "connexion" ? ["email", "mdp"] : choix === "rejoindre" ? ["code", "nom", "email", "mdp"] : ["nomEspace", "nom", "email", "mdp"];
+    const liste = choix === "connexion" ? ["email", "mdp"] : choix === "rejoindre" ? ["code", "nom", "poste", "email", "mdp"] : ["nomEspace", "nom", "poste", "email", "mdp"];
+    if (choix !== "connexion") preparerPoste();
     champs.mdp.i.autocomplete = choix === "connexion" ? "current-password" : "new-password";
     ajouter(zone, [h("p", { class: "aide" }, textes[choix][1]), liste.map((k) => champs[k].el)]);
     const b = $("#dialogue .actions .btn-plein");
@@ -845,6 +998,7 @@ async function ouvrirEspace(mode, code) {
     if (choix === "creer" && !valeur("nomEspace")) return "Donnez un nom à l'espace de l'équipe.";
     if (choix === "rejoindre" && valeur("code").replace(/[^A-Za-z0-9]/g, "").length !== 12) return "Le code d'invitation compte 12 caractères.";
     if (choix !== "connexion" && !valeur("nom")) return "Indiquez votre prénom.";
+    if (choix === "rejoindre" && !champs.poste.i.value) return "Choisissez votre poste.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(valeur("email"))) return "Cette adresse e-mail n'est pas valide.";
     if (choix !== "connexion" && champs.mdp.i.value.length < 8) return "Le mot de passe doit faire au moins 8 caractères.";
     if (!champs.mdp.i.value) return "Indiquez votre mot de passe.";
@@ -863,7 +1017,7 @@ async function ouvrirEspace(mode, code) {
     }
     const liste = await connecterCompte(email, mdp);
     if (!liste.length) return "Ce compte ne fait partie d'aucun espace. Rejoignez celui de votre équipe avec son code, ou créez-en un.";
-    resultat = { liste, idVoulu };
+    resultat = { liste, idVoulu, poste: choix !== "connexion" && champs.poste.i ? champs.poste.i.value : "" };
     return null;
   };
   const ok = await dialogue("Espace d'équipe", h("div", { style: { display: "grid", gap: "14px" } },
@@ -874,6 +1028,10 @@ async function ouvrirEspace(mode, code) {
   champs.mdp.i.value = "";
   if (!ok || !resultat) return;
   await entrerDansEspace(await choisirEspace(resultat.liste, resultat.idVoulu || ancienEspace), ancienEspace);
+  if (resultat.poste && partage.espace && resultat.poste !== partage.espace.poste) {
+    try { await choisirMonPoste(resultat.poste); } catch (e) { toast("Votre poste n'a pas pu être enregistré : choisissez-le dans l'espace d'équipe.", "erreur"); }
+  }
+  await rejoindreEquipeInvitee();
 }
 async function ouvrirEspaceConnecte() {
   try { await actualiserMembres(); } catch (e) { gererErreurPartage(e); }
@@ -889,39 +1047,57 @@ async function ouvrirEspaceConnecte() {
   };
   const choix = await dialogue("Espace « " + esp.nom + " »", (fermer) => {
     const monNomChamp = h("input", { class: "saisie", value: monNom(), maxlength: 60, "aria-label": "Votre prénom dans l'espace" });
-    const membres = h("div", { class: "groupe-liste" }, partage.membres.map((m) => {
-      const moi = m.id === monId();
-      const gerer = admin && !moi ? h("select", { class: "saisie", "aria-label": "Gérer " + m.nom, style: { width: "auto", minHeight: "32px", padding: "2px 30px 2px 10px", fontSize: "13px" },
-        onchange: (ev) => { const v = ev.target.value; if (v) fermer({ action: v, m }); } },
-        h("option", { value: "" }, "Gérer"),
-        h("option", { value: m.role === "admin" ? "membre" : "admin" }, m.role === "admin" ? "Retirer l'administration" : "Nommer administrateur"),
-        h("option", { value: "mdp" }, "Remettre un mot de passe"),
-        h("option", { value: "retirer" }, "Retirer de l'espace")) : null;
-      return h("div", { class: "ligne" },
-        h("span", { class: "avatar" + (enLigne(m) || moi ? " en-ligne" : "") }, initiale(m.nom)),
-        h("span", { style: { display: "grid", minWidth: "0" } }, h("b", { style: { fontWeight: 600 } }, m.nom + (moi ? " (vous)" : "")),
-          h("span", { class: "aide" }, [m.role === "admin" ? "administrateur" : "", moi ? "" : enLigne(m) ? "en ligne" : m.vu_le ? "vu " + ilYa(Date.parse(m.vu_le)) : "jamais connecté", m.email].filter(Boolean).join(", "))),
-        h("span", { class: "fin" }, gerer));
-    }));
-    const invitation = admin ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Inviter l'équipe"),
-      h("p", { class: "aide" }, "Envoyez ce lien à vos collègues (Teams, SMS, e-mail) : ils choisissent leur mot de passe et arrivent dans l'espace. Le code seul fonctionne aussi."),
+    const gerant = estGerant();
+    // Mon poste : libre pour l'administrateur ; pour les autres, terrain, VAD et appels tout de suite, l'encadrement sur demande.
+    const zonePoste = h("div");
+    const dessinerMonPoste = () => {
+      vider(zonePoste);
+      const p = posteInfo(esp.poste);
+      if (!admin && p && p.gerant) {
+        ajouter(zonePoste, h("div", { class: "champ" }, h("span", null, "Votre poste"), h("b", { style: { fontWeight: 600 } }, p.nom),
+          h("p", { class: "aide" }, "Il se change avec l'administrateur de l'espace.")));
+        return;
+      }
+      const sel = selectPoste(esp.poste, { vide: esp.poste ? null : "Choisissez votre poste", aria: "Votre poste", libelleEncadrement: admin ? "Encadrement" : "Encadrement, confirmé par l'administrateur" });
+      sel.addEventListener("change", async () => {
+        if (!sel.value) return;
+        sel.disabled = true;
+        try { await choisirMonPoste(sel.value); }
+        catch (e) { toast(e.message || "Le poste n'a pas changé.", "erreur"); }
+        dessinerMonPoste();
+      });
+      ajouter(zonePoste, h("label", { class: "champ" }, h("span", null, "Votre poste"), sel,
+        esp.posteDemande && !admin ? h("p", { class: "aide" }, "Demande en attente : " + nomPoste(esp.posteDemande) + ".")
+          : h("p", { class: "aide" }, "L'encadrement lance les campagnes et règle l'équipe ; les IC et les téléprospecteurs appellent, prennent les rendez-vous et suivent leurs chiffres.")));
+    };
+    dessinerMonPoste();
+    const demandes = partage.membres.filter((m) => m.poste_demande && gereMembre(m)).length;
+    const org = partage.org, monEquipe = equipeOrg(esp.equipe);
+    const resume = [pluriel(partage.membres.length, "membre"), org.regions.length ? pluriel(org.regions.length, "région") : "", org.equipes.length ? pluriel(org.equipes.length, "équipe") : "",
+      demandes ? pluriel(demandes, "demande de poste", "demandes de poste") : ""].filter(Boolean).join(", ");
+    const invitation = admin || gerant ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Inviter l'équipe"),
+      h("p", { class: "aide" }, "Envoyez ce lien à vos collègues (Teams, SMS, e-mail) : ils choisissent leur mot de passe et leur poste, puis arrivent dans l'espace. Le code seul fonctionne aussi."),
       h("p", { class: "code-invitation" }, codeLisible(esp.code)),
       h("div", { class: "actions" },
         h("button", { class: "btn btn-plein btn-petit", type: "button", onclick: async () => { toast((await copierTexte(lienInvitation(esp.code))) ? "Lien d'invitation copié." : lienInvitation(esp.code)); } }, icone("lien"), "Copier le lien d'invitation"),
         navigator.share ? h("button", { class: "btn btn-petit", type: "button", onclick: () => navigator.share({ title: "Espace d'équipe " + esp.nom, text: "Rejoignez l'espace « " + esp.nom + " » sur " + NOM_OUTIL + " :", url: lienInvitation(esp.code) }).catch(() => {}) }, "Partager") : null,
-        h("button", { class: "btn btn-petit", type: "button", onclick: () => fermer({ action: "code" }) }, "Nouveau code"))) : null;
+        admin ? h("button", { class: "btn btn-petit", type: "button", onclick: () => fermer({ action: "code" }) }, "Nouveau code") : null)) : null;
     return h("div", { style: { display: "grid", gap: "16px" } },
       h("p", { class: "alerte " + (["erreur", "session"].includes(partage.statut) ? "rouge" : partage.statut === "hors-ligne" ? "" : "bleue") }, icone(partage.statut === "hors-ligne" ? "info" : "groupe"), h("span", null, statutTexte())),
       h("label", { class: "champ" }, h("span", null, "Votre prénom dans l'espace"), h("div", { style: { display: "flex", gap: "8px" } }, monNomChamp,
         h("button", { class: "btn btn-petit", type: "button", onclick: () => { const n = monNomChamp.value.trim(); if (n && n !== monNom()) fermer({ action: "nom", nom: n }); } }, "Enregistrer"))),
-      h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, pluriel(partage.membres.length, "membre")), membres),
+      zonePoste,
+      h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Organisation"),
+        h("p", { class: "aide" }, resume + ". " + (monEquipe ? "Votre équipe : « " + monEquipe.nom + " »" + (regionOrg(monEquipe.region) ? ", " + regionOrg(monEquipe.region).nom : "") + "." : "Vous n'êtes dans aucune équipe.")),
+        h("div", { class: "actions", style: { justifyContent: "flex-start" } }, h("button", { class: "btn btn-petit" + (demandes ? " btn-plein" : ""), type: "button", onclick: () => fermer({ action: "organisation" }) },
+          icone("groupe"), gerant ? "Régions, équipes et postes" : "Voir l'organisation"))),
       invitation);
   }, [{ texte: "Se déconnecter", valeur: { action: "deconnexion" }, classe: "btn-danger" }, { texte: "Mot de passe", valeur: { action: "motdepasse" } },
     { texte: "Synchroniser", valeur: { action: "synchro" } }, { texte: "Fermer", valeur: null, classe: "btn-plein" }]);
   if (!choix) return;
-  const m = choix.m;
   try {
     switch (choix.action) {
+      case "organisation": return ouvrirOrganisation();
       case "deconnexion": return seDeconnecter();
       case "motdepasse": return changerMotDePasse();
       case "synchro":
@@ -933,28 +1109,6 @@ async function ouvrirEspaceConnecte() {
         esp.nomMembre = choix.nom; sauverPartage();
         toast("Votre prénom est maintenant « " + choix.nom + " ».");
         break;
-      case "admin": case "membre":
-        await appelRpc("changer_role", { p_espace: esp.id, p_utilisateur: m.id, p_role: choix.action });
-        toast(m.nom + (choix.action === "admin" ? " est administrateur." : " n'est plus administrateur."));
-        break;
-      case "retirer": {
-        const ok = await dialogue("Retirer " + m.nom + " de l'espace ?", h("p", null, "Il ne verra plus les données de l'équipe. Ses appels et rendez-vous passés restent dans l'espace."),
-          [{ texte: "Annuler", valeur: false }, { texte: "Retirer", valeur: true, classe: "btn-danger" }]);
-        if (ok) { await appelRpc("retirer_membre", { p_espace: esp.id, p_utilisateur: m.id }); toast(m.nom + " ne fait plus partie de l'espace."); }
-        break;
-      }
-      case "mdp": {
-        const ok = await dialogue("Remettre un mot de passe à " + m.nom + " ?", h("p", null, "Son mot de passe actuel ne fonctionnera plus. Vous recevez un mot de passe provisoire à lui transmettre."),
-          [{ texte: "Annuler", valeur: false }, { texte: "Remettre un mot de passe", valeur: true, classe: "btn-plein" }]);
-        if (!ok) break;
-        const r = await appelCompte({ action: "reinitialiser", espace: esp.id, utilisateur: m.id }, true);
-        await dialogue("Mot de passe provisoire de " + m.nom, h("div", { style: { display: "grid", gap: "10px" } },
-          h("p", null, "Transmettez-le de vive voix ou par message privé. " + m.nom + " pourra le changer une fois connecté (« Mot de passe » dans l'espace d'équipe)."),
-          h("p", { class: "code-invitation" }, r.motDePasse),
-          h("div", { class: "actions", style: { justifyContent: "flex-start" } }, h("button", { class: "btn btn-petit", type: "button", onclick: async () => toast((await copierTexte(r.motDePasse)) ? "Mot de passe copié." : r.motDePasse) }, icone("copier"), "Copier"))),
-          [{ texte: "C'est noté", valeur: true, classe: "btn-plein" }]);
-        break;
-      }
       case "code": {
         const ok = await dialogue("Changer le code d'invitation ?", h("p", null, "L'ancien code et l'ancien lien ne fonctionneront plus. Les membres actuels restent dans l'espace."),
           [{ texte: "Annuler", valeur: false }, { texte: "Changer le code", valeur: true, classe: "btn-plein" }]);
@@ -964,6 +1118,36 @@ async function ouvrirEspaceConnecte() {
     }
   } catch (e) { toast(e.message, "erreur"); }
   return ouvrirEspaceConnecte();
+}
+// Ce que la direction fait d'un membre : l'administration, un mot de passe provisoire, le retrait de l'espace.
+async function actionMembre(action, m) {
+  try {
+    switch (action) {
+      case "admin": case "membre":
+        await appelRpc("changer_role", { p_espace: partage.espace.id, p_utilisateur: m.id, p_role: action });
+        toast(m.nom + (action === "admin" ? " est administrateur." : " n'est plus administrateur."));
+        return true;
+      case "retirer": {
+        const ok = await dialogue("Retirer " + m.nom + " de l'espace ?", h("p", null, "Il ne verra plus les données de l'équipe. Ses appels et rendez-vous passés restent dans l'espace."),
+          [{ texte: "Annuler", valeur: false }, { texte: "Retirer", valeur: true, classe: "btn-danger" }]);
+        if (ok) { await appelRpc("retirer_membre", { p_espace: partage.espace.id, p_utilisateur: m.id }); toast(m.nom + " ne fait plus partie de l'espace."); }
+        return true;
+      }
+      case "mdp": {
+        const ok = await dialogue("Remettre un mot de passe à " + m.nom + " ?", h("p", null, "Son mot de passe actuel ne fonctionnera plus. Vous recevez un mot de passe provisoire à lui transmettre."),
+          [{ texte: "Annuler", valeur: false }, { texte: "Remettre un mot de passe", valeur: true, classe: "btn-plein" }]);
+        if (!ok) return false;
+        const r = await appelCompte({ action: "reinitialiser", espace: partage.espace.id, utilisateur: m.id }, true);
+        await dialogue("Mot de passe provisoire de " + m.nom, h("div", { style: { display: "grid", gap: "10px" } },
+          h("p", null, "Transmettez-le de vive voix ou par message privé. " + m.nom + " pourra le changer une fois connecté (« Mot de passe » dans l'espace d'équipe)."),
+          h("p", { class: "code-invitation" }, r.motDePasse),
+          h("div", { class: "actions", style: { justifyContent: "flex-start" } }, h("button", { class: "btn btn-petit", type: "button", onclick: async () => toast((await copierTexte(r.motDePasse)) ? "Mot de passe copié." : r.motDePasse) }, icone("copier"), "Copier"))),
+          [{ texte: "C'est noté", valeur: true, classe: "btn-plein" }]);
+        return true;
+      }
+    }
+  } catch (e) { toast(e.message, "erreur"); }
+  return false;
 }
 async function changerMotDePasse() {
   const n1 = h("input", { class: "saisie", type: "password", autocomplete: "new-password", "aria-label": "Nouveau mot de passe", placeholder: "8 caractères au moins" });
@@ -983,10 +1167,12 @@ async function chargerPartage() {
   if (g && g.session) {
     partage.session = g.session; partage.espace = g.espace || null; partage.curseur = g.curseur || null;
     partage.decalage = g.decalage || 0; partage.membres = g.membres || []; partage.derniere = g.derniere || 0;
+    if (g.org && Array.isArray(g.org.regions) && Array.isArray(g.org.equipes)) partage.org = g.org;
     if (g.agendas && typeof g.agendas === "object") Object.entries(g.agendas).forEach(([k, v]) => { if (v && +v.lu) partage.agendas.set(k, { lu: +v.lu, par: v.par || "" }); });
   }
   const s = await stock.lire("partage-sortants");
   if (Array.isArray(s)) s.forEach((x) => { if (x && x.type && x.cle) partage.sortants.set(x.type + "|" + x.cle, x); });
+  perimetre.cle = (await stock.lire("perimetre")) || "";
 }
 let partagePret = false;
 function preparerPartage() {
@@ -1024,12 +1210,14 @@ async function reprendrePartage() {
   direct.ouvrir();
   partageEnvoyer();
   await partageTirer();
-  actualiserMembres().catch(() => {});
+  actualiserMembres().then(() => setTimeout(inviterAChoisirPoste, 1500)).catch(() => {});
 }
 // Un lien d'invitation : #rejoindre=CODE dans l'adresse.
 function codeInvitationDeLAdresse() {
   const m = /[#&]rejoindre=([A-Za-z0-9-]{12,20})/.exec(location.hash || "");
   if (!m) return "";
+  const e = /[#&]equipe=([0-9a-f-]{36})/i.exec(location.hash || "");
+  equipeInvitation = e ? e[1].toLowerCase() : "";
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* rien */ }
   return m[1].replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 }

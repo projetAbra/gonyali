@@ -319,8 +319,8 @@ function ouvrirARelancer() {
 
 /* ---------- La semaine ---------- */
 function lundiDe(iso) { const j = jourSemaine(iso); return ajouterJours(iso, j === 0 ? -6 : 1 - j); }
-function semaineAgenda(v, c, date) {
-  const lundi = lundiDe(date), tous = etat.agenda.tous;
+function semaineAgenda(v, c, date, liste) {
+  const lundi = lundiDe(date), tous = etat.agenda.tous, visibles = new Set((liste || etat.equipe.commerciaux).map((x) => x.id));
   const jours = [0, 1, 2, 3, 4, 5].map((k) => ajouterJours(lundi, k)).filter((d, k) => k < 5 || etat.rdvs.some((r) => r.date === d && r.statut !== "annule"));
   v.appendChild(h("div", { class: "semaine-nav" },
     h("button", { class: "btn btn-rond", type: "button", "aria-label": "Semaine précédente", onclick: () => { etat.agenda.date = ajouterJours(lundi, -7); enregistrerReglages(); rendreAgenda(true); } }, icone("fleche")),
@@ -328,7 +328,7 @@ function semaineAgenda(v, c, date) {
     h("button", { class: "btn btn-rond", type: "button", "aria-label": "Semaine suivante", onclick: () => { etat.agenda.date = ajouterJours(lundi, 7); enregistrerReglages(); rendreAgenda(true); } }, icone("chevron"))));
   const grille = h("div", { class: "semaine" });
   jours.forEach((d) => {
-    const l = etat.rdvs.filter((r) => r.date === d && r.statut !== "annule" && (tous || r.commercial === c.id)).sort(triRdv);
+    const l = etat.rdvs.filter((r) => r.date === d && r.statut !== "annule" && (tous ? visibles.has(r.commercial) : r.commercial === c.id)).sort(triRdv);
     grille.appendChild(h("div", { class: "jour-semaine" + (d === aujourdhui() ? " aujourdhui" : "") },
       h("button", { class: "tete-jour", type: "button", onclick: () => { etat.agenda.date = d; etat.agenda.vue = "jour"; enregistrerReglages(); rendreAgenda(true); } },
         h("b", null, majuscule(jourTexte(d)).replace(/ \d{4}$/, "")), h("span", { class: "aide" }, l.length ? pluriel(l.filter((r) => r.type !== "occupe").length, "rendez-vous", "rendez-vous") : "libre")),

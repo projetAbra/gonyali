@@ -33,7 +33,17 @@ Sans espace, tout reste sur l'appareil. Avec l'espace d'équipe, les prospects, 
 - hors réseau, tout reste sur l'appareil et part au retour du réseau ;
 - le domicile exact d'un commercial reste sur l'appareil où il est saisi : l'équipe n'en voit que la commune.
 
-Le premier membre crée l'espace (il en est l'administrateur) puis envoie le lien d'invitation ; chacun choisit son mot de passe. La base est un projet Supabase : le schéma, les droits d'accès et les fonctions sont dans `serveur/schema.sql`, la fonction de création des comptes et de lecture des agendas publiés dans `serveur/fonctions/compte/index.ts`.
+Le premier membre crée l'espace (il en est l'administrateur et le directeur BU) puis envoie le lien d'invitation ; chacun choisit son mot de passe et son poste. La base est un projet Supabase : le schéma, les droits d'accès et les fonctions sont dans `serveur/schema.sql` (les évolutions dans `serveur/migrations/`), la fonction de création des comptes et de lecture des agendas publiés dans `serveur/fonctions/compte/index.ts`.
+
+### Postes, régions et équipes
+
+Un espace sert toute une BU : tout le monde partage la même base (un rendez-vous posé par la TMK arrive chez n'importe quel IC), et l'organisation découpe les droits et les vues.
+
+- Huit postes : directeur BU, directeur régional, manager commercial, IC terrain, manager VAD, IC VAD, manager TMK, téléprospecteur. Un poste de terrain, de VAD ou d'appel s'applique dès qu'on le choisit ; un poste d'encadrement attend la confirmation de qui le gère.
+- Des régions, et des équipes rangées dans une région ou rattachées à toute la BU. Chaque membre est dans une équipe ; le lien d'invitation d'une équipe y fait entrer en arrivant.
+- La direction BU (administrateur ou directeur BU) règle tout l'espace ; un directeur régional les équipes de ses régions, leurs membres et ceux qui n'ont pas encore d'équipe ; un manager son équipe. Les IC et les téléprospecteurs appellent, prennent les rendez-vous et suivent leurs propres chiffres.
+- Les campagnes, objectifs, territoires, réglages et vues partagées portent l'équipe qu'ils concernent : seul qui gère cette équipe peut les modifier. Le serveur refuse le reste, quoi que l'appareil envoie.
+- Le phoning, l'agenda et le pilotage de l'encadrement suivent un périmètre : toute la BU, une région ou une équipe, selon le niveau.
 
 ## Utiliser
 
@@ -60,13 +70,15 @@ node --check outils/code-app.js
 node tests/fabriquer_exports.mjs /tmp/gonyali-essais
 python3 tests/parcours.py /tmp/gonyali-captures
 python3 tests/equipe.py
+python3 tests/organisation.py
+python3 tests/serveur.py
 python3 tests/complements.py
 TZ=Europe/Paris node tests/agenda.mjs
 python3 tests/creations_chaine.py
 python3 tests/creations_carte.py
 ```
 
-Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct) ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
+Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct, postes et organisation) ; `organisation.py` fait travailler la direction BU, un directeur régional, un manager et un IC arrivé par le lien de son équipe ; `serveur.py` charge `serveur/schema.sql` dans un PostgreSQL jetable et vérifie les droits de chaque niveau ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
 
 ## Services et licences
 

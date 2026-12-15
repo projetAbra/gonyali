@@ -127,6 +127,20 @@ button.ligne:hover, a.ligne:hover { background: var(--remplissage-2); text-decor
 .saisie::placeholder { color: var(--texte-3); }
 .saisie:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bleu) 45%, transparent); }
 textarea.saisie { min-height: 84px; resize: vertical; line-height: 1.4; }
+.select-poste { width: auto; max-width: 100%; min-height: 32px; padding: 3px 32px 3px 10px; font-size: 14px; justify-self: start; }
+.perimetre { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--texte-2); }
+.perimetre .icone { flex: none; }
+.select-perimetre { width: auto; max-width: 100%; min-height: 34px; padding: 4px 34px 4px 12px; font-size: 15px; font-weight: 600; color: var(--texte); }
+.region-org { display: grid; gap: 10px; }
+.entete-region { display: flex; align-items: center; gap: 8px; }
+.entete-region .fin { margin-left: auto; display: flex; gap: 4px; }
+.carte-equipe { display: grid; gap: 8px; padding: 12px; border-radius: 16px; background: var(--remplissage-2); }
+.entete-equipe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.entete-equipe h4 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.controles-membre { display: flex; flex-wrap: wrap; gap: 6px; }
+.ligne-membre { align-items: flex-start; }
+.ligne-membre .avatar { margin-top: 2px; }
+.demande-poste { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; color: var(--texte); }
 select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }

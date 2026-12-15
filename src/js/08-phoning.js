@@ -9,6 +9,8 @@ function rendrePhoning() {
   const avecTel = etat.selection.filter((p) => p.tel && !ISSUES_FINALES.includes(etatDe(p).statut)).length;
   ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Phoning"),
     h("p", { class: "aide" }, "Des campagnes tirées de votre sélection sur la carte. Chaque appelant a sa file, les rappels reviennent le bon jour, les rendez-vous partent dans l'agenda.")));
+  const choixPerimetre = selecteurPerimetre();
+  if (choixPerimetre) v.appendChild(choixPerimetre);
   const direct_ = blocDirect();
   if (direct_) v.appendChild(direct_);
   else v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
@@ -18,8 +20,25 @@ function rendrePhoning() {
   etat.campagnes.filter((c) => !c.archivee).forEach((c) => fileAppels(c).forEach((p) => { const e = etatDe(p); if (e.statut === "rappeler" && !dus.some((x) => x.p === p)) dus.push({ p, c }); }));
   if (dus.length) v.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, pluriel(dus.length, "rappel à faire", "rappels à faire") + " maintenant."),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => modeAppels(dus.map((x) => x.p), { titre: "Rappels du jour", campagnePour: (p) => (dus.find((x) => x.p === p) || {}).c }) }, "Les appeler")));
-  const actives = etat.campagnes.filter((c) => !c.archivee), terminees = etat.campagnes.filter((c) => c.archivee);
-  if (!actives.length) {
+  const moi = partageActif() ? monNom() : "";
+  const miennes = (c) => (moi && c.appelants.includes(moi) ? 0 : 1);
+  // L'encadrement voit les campagnes de son périmètre ; les autres, celles de leur équipe et celles où ils appellent.
+  const q = perimetreActuel();
+  const visibles = estGerant() ? etat.campagnes.filter((c) => campagneDuPerimetre(c, q))
+    : etat.campagnes.filter((c) => !partageActif() || miennes(c) === 0 || (c.equipe && c.equipe === partage.espace.equipe));
+  const actives = visibles.filter((c) => !c.archivee).sort((a, b) => miennes(a) - miennes(b)), terminees = visibles.filter((c) => c.archivee);
+  if (!estGerant()) {
+    // Les IC et les téléprospecteurs appellent : les campagnes viennent de l'encadrement, la sélection s'appelle sans campagne.
+    v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn" + (actives.length ? "" : " btn-plein"), type: "button", disabled: !avecTel || null, onclick: () => appelerSelection() }, icone("telephone"),
+      avecTel ? "Appeler ma sélection (" + fmt.format(avecTel) + ")" : "Aucun prospect à appeler dans la sélection"),
+      h("span", { class: "aide" }, actives.length ? "Les campagnes sont lancées par l'encadrement : les vôtres viennent en premier." : "Aucune campagne en cours : l'encadrement les lance, et elles apparaîtront ici.")));
+    actives.forEach((c) => v.appendChild(carteCampagne(c)));
+  } else if (partageActif() && monNiveau() !== "bu" && !equipesGerees().length) {
+    // Un manager sans équipe : sa direction l'y place, il lancera ensuite ses campagnes.
+    v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "Vous n'êtes pas encore dans une équipe : votre direction vous y place, puis vous lancerez ses campagnes."),
+      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirOrganisation() }, "Organisation")));
+    actives.forEach((c) => v.appendChild(carteCampagne(c)));
+  } else if (!actives.length) {
     ajouter(v, [h("div", { class: "campagne" },
       h("h3", null, terminees.length ? "Une nouvelle campagne" : "Votre première campagne"),
       h("p", { class: "aide" }, "Choisissez des prospects sur la carte (une zone, quelques filtres), puis lancez la campagne : Gonyali répartit la liste entre vos appelants et compte chaque appel."),
@@ -38,7 +57,7 @@ function carteCampagne(c) {
   const seg = (n, coul) => (n > 0 ? h("i", { style: { width: (100 * n / Math.max(1, s.total)) + "%", background: "var(" + coul + ")" } }) : null);
   const moi = partageActif() && monNom() ? bilanDuJour(monNom(), monId()) : null;
   return h("div", { class: "campagne" + (c.archivee ? " terminee" : ""), "data-campagne": c.id },
-    h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ", " + pluriel(s.total, "prospect") + (c.appelants.length ? ", " + enListe(c.appelants) : ""))),
+    h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + (partageActif() && partage.org.equipes.length ? nomEquipe(c.equipe) + ". " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ", " + pluriel(s.total, "prospect") + (c.appelants.length ? ", " + enListe(c.appelants) : ""))),
     h("div", { class: "progres-segments", role: "img", "aria-label": fr(s.appeles + " appelés sur " + s.total + ", dont " + s.rdv + " RDV") },
       seg(s.rdv, "--vert"), seg(s.joints - s.rdv, "--cyan"), seg(s.appeles - s.joints, "--orange")),
     h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.appeles)), " appelés sur " + fmt.format(s.total)),
@@ -51,8 +70,23 @@ function carteCampagne(c) {
 }
 
 /* ---------- Lancer une campagne ---------- */
+// Appeler une sélection sans campagne : pour qui n'en lance pas, ou pour une séance rapide.
+function appelerSelection(source, titre) {
+  const l = (source || etat.selection).filter((p) => p.tel && !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p));
+  if (!l.length) { toast("Aucun prospect à appeler dans la sélection.", "erreur"); return; }
+  modeAppels(l.slice(0, 500), { titre: titre || "Ma sélection" });
+}
 async function nouvelleCampagne(source, nomDefaut) {
+  if (reserveEncadrement("Lancer une campagne")) return;
   if (partageActif()) { try { await actualiserMembres(); } catch (e) { /* la liste connue suffit */ } }
+  // L'équipe de la campagne : celle du périmètre en cours si on la gère, sinon la sienne.
+  const equipes = partageActif() ? equipesGerees() : [], bu = monNiveau() === "bu";
+  if (partageActif() && !bu && !equipes.length) { toast("Vous n'êtes pas encore dans une équipe : votre direction vous y place, puis vous lancerez ses campagnes.", "erreur"); return; }
+  const q = perimetreActuel(), duPerimetre = q.cle.indexOf("e:") === 0 ? q.cle.slice(2) : "";
+  const parDefaut = equipes.some((e) => e.id === duPerimetre) ? duPerimetre : equipes.some((e) => e.id === partage.espace.equipe) ? partage.espace.equipe : bu ? "" : equipes[0].id;
+  const choixEquipe = equipes.length ? h("select", { class: "saisie", "aria-label": "Équipe de la campagne" },
+    bu ? h("option", { value: "", selected: !parDefaut || null }, "Toute la BU") : null,
+    equipes.map((e) => h("option", { value: e.id, selected: e.id === parDefaut || null }, e.nom + (regionOrg(e.region) ? ", " + regionOrg(e.region).nom : "")))) : null;
   const tous = (source || etat.selection).filter((p) => !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p));
   const avecTel = tous.filter((p) => p.tel);
   if (!tous.length) { toast("La sélection ne contient aucun prospect à appeler.", "erreur"); return; }
@@ -62,7 +96,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const appelants = h("input", { class: "saisie", value: etat.equipe.appelants.join(", "), placeholder: "Prénoms, séparés par des virgules", "aria-label": "Appelants" });
   const liste = () => appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
   // Les membres de l'espace d'équipe (ou les appelants connus) s'ajoutent d'un geste.
-  const proposes = membresPossibles();
+  const proposes = membresPossibles(choixEquipe ? choixEquipe.value : "");
   const choixMembres = h("div", { class: "puces" });
   const dessinerMembres = () => {
     vider(choixMembres);
@@ -99,6 +133,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const choix = await dialogue("Lancer une campagne", h("div", { style: { display: "grid", gap: "14px" } },
     h("p", { class: "aide" }, pluriel(tous.length, "prospect à appeler", "prospects à appeler") + " dans la sélection, dont " + fmt.format(avecTel.length) + " avec un téléphone. Les rendez-vous déjà pris, les refus et les clients sont écartés."),
     h("label", { class: "champ" }, h("span", null, "Nom"), nom),
+    choixEquipe ? h("label", { class: "champ" }, h("span", null, "Équipe"), choixEquipe, h("p", { class: "aide" }, "Qui gère cette équipe gère la campagne. Les appelants peuvent venir d'autres équipes.")) : null,
     h("div", { class: "champ" }, h("span", null, "Appelants"), appelants, proposes.length ? choixMembres : null),
     h("div", { class: "champ" }, h("span", null, "Répartition"), choixFacon, explication),
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif), h("label", { class: "champ" }, h("span", null, "Appels par jour et par appelant"), parJour)),
@@ -112,6 +147,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const prospects = retenus();
   const qui = liste();
   const c = creerCampagne({ nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui, facon: qui.length > 1 ? facon : "partagee", prospects,
+    equipe: choixEquipe ? choixEquipe.value : "",
     description: source ? "Secteur " + (nomDefaut || "") + "." : descriptionSelection(), script: script.value.trim(), questions: questions.valeur() });
   const parAppelant = qui.length > 1 && facon !== "partagee" ? qui.map((a) => a + " " + fmt.format(idsDe(c, a).length)).join(", ") : "";
   toast("Campagne lancée : " + pluriel(prospects.length, "prospect") + (parAppelant ? " (" + parAppelant + ")" : "") + ".");
@@ -144,7 +180,7 @@ function ouvrirCampagne(c) {
     const pct = (a, b) => (b ? fmtPct.format(a / b) : "0 %");
     const r = anneauxSvg([[s.total ? s.appeles / s.total : 0, "--bleu"], [s.appeles ? s.joints / s.appeles : 0, "--cyan"], [c.objectif ? s.rdv / c.objectif : (s.joints ? s.rdv / s.joints : 0), "--vert"]]);
     ajouter(el, [
-      h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
+      h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + (partageActif() && partage.org.equipes.length ? "Équipe : " + nomEquipe(c.equipe) + ". " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
       h("div", { class: "anneaux-bloc" }, r.svg, h("div", { class: "kpi" },
         h("div", null, h("b", null, h("i", { style: { background: "var(--bleu)" } }), fmt.format(s.appeles) + " sur " + fmt.format(s.total)), h("span", null, "appelés, " + pct(s.appeles, s.total))),
         h("div", null, h("b", null, h("i", { style: { background: "var(--cyan)" } }), fmt.format(s.joints)), h("span", null, "joints, " + pct(s.joints, s.appeles) + " des appelés")),
@@ -152,8 +188,10 @@ function ouvrirCampagne(c) {
       h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.file)), " dans la file"), h("span", null, h("b", null, fmt.format(s.rappelsDus)), " rappels dus"),
         h("span", null, h("b", null, s.appeles ? fmt1.format(s.tentatives / s.appeles) : "0"), " essai par appelé en moyenne"))
     ]);
-    if (c.appelants.length) {
-      el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Appelants"), h("div", { class: "groupe-liste" }, c.appelants.map((a) => {
+    // L'encadrement suit chaque appelant ; un appelant suit sa propre liste.
+    const suivis = gereEquipe(c.equipe || null) ? c.appelants : c.appelants.filter((a) => normaliser(a) === normaliser(monNom()));
+    if (suivis.length) {
+      el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, estGerant() ? "Appelants" : "Votre liste"), h("div", { class: "groupe-liste" }, suivis.map((a) => {
         const x = statsCampagne(c, a), j = bilanDuJour(a);
         return h("div", { class: "ligne" }, h("span", { class: "avatar" + (partage.membres.some((m) => m.nom === a && enLigne(m)) ? " en-ligne" : "") }, initiale(a)),
           h("span", { style: { display: "grid" } }, h("b", { style: { fontWeight: 600 } }, a), h("span", { class: "aide" }, fmt.format(x.file) + " dans la file, " + fmt.format(x.appeles) + " appelés, " + pluriel(x.rdv, "RDV", "RDV")),
@@ -168,11 +206,11 @@ function ouvrirCampagne(c) {
       h("p", { class: "aide" }, [c.script ? "un script d'appel" : "", c.questions && c.questions.length ? pluriel(c.questions.length, "question", "questions") + " : " + c.questions.map((q) => q.texte).join(", ") : ""].filter(Boolean).join(" ; ") + ".")));
     el.appendChild(h("div", { class: "actions" },
       c.archivee ? null : h("button", { class: "btn btn-plein", type: "button", disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler"),
-      h("button", { class: "btn", type: "button", onclick: () => modifierCampagne(c) }, "Modifier"),
+      gereEquipe(c.equipe || null) ? h("button", { class: "btn", type: "button", onclick: () => modifierCampagne(c) }, "Modifier") : null,
       h("button", { class: "btn", type: "button", onclick: () => { etat.filtres.campagne = c.id; recalculer(); montrerOnglet("prospects"); carte.cadrer(c.ids.map((id) => etat.parId.get(id)).filter(Boolean)); } }, icone("carte"), "Sur la carte"),
       h("button", { class: "btn", type: "button", onclick: () => exporterCampagne(c) }, icone("exporter"), "Exporter"),
-      h("button", { class: "btn", type: "button", onclick: () => { majCampagne(c, { archivee: !c.archivee }); toast(c.archivee ? "Campagne terminée : elle passe dans « Campagnes terminées »." : "Campagne reprise."); } }, c.archivee ? "Reprendre" : "Terminer"),
-      h("button", { class: "btn btn-danger", type: "button", onclick: async () => {
+      gereEquipe(c.equipe || null) ? h("button", { class: "btn", type: "button", onclick: () => { majCampagne(c, { archivee: !c.archivee }); toast(c.archivee ? "Campagne terminée : elle passe dans « Campagnes terminées »." : "Campagne reprise."); } }, c.archivee ? "Reprendre" : "Terminer") : null,
+      !gereEquipe(c.equipe || null) ? null : h("button", { class: "btn btn-danger", type: "button", onclick: async () => {
         const ok = await dialogue("Supprimer la campagne ?", h("p", null, "Les prospects gardent leurs statuts, notes et rendez-vous ; seuls la campagne et son suivi disparaissent" + (partageActif() ? ", pour toute l'équipe." : ".")),
           [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
         if (!ok) return;

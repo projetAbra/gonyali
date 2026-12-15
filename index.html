@@ -788,6 +788,20 @@ button.ligne:hover, a.ligne:hover { background: var(--remplissage-2); text-decor
 .saisie::placeholder { color: var(--texte-3); }
 .saisie:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bleu) 45%, transparent); }
 textarea.saisie { min-height: 84px; resize: vertical; line-height: 1.4; }
+.select-poste { width: auto; max-width: 100%; min-height: 32px; padding: 3px 32px 3px 10px; font-size: 14px; justify-self: start; }
+.perimetre { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--texte-2); }
+.perimetre .icone { flex: none; }
+.select-perimetre { width: auto; max-width: 100%; min-height: 34px; padding: 4px 34px 4px 12px; font-size: 15px; font-weight: 600; color: var(--texte); }
+.region-org { display: grid; gap: 10px; }
+.entete-region { display: flex; align-items: center; gap: 8px; }
+.entete-region .fin { margin-left: auto; display: flex; gap: 4px; }
+.carte-equipe { display: grid; gap: 8px; padding: 12px; border-radius: 16px; background: var(--remplissage-2); }
+.entete-equipe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.entete-equipe h4 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.controles-membre { display: flex; flex-wrap: wrap; gap: 6px; }
+.ligne-membre { align-items: flex-start; }
+.ligne-membre .avatar { margin-top: 2px; }
+.demande-poste { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; color: var(--texte); }
 select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }
@@ -3382,7 +3396,7 @@ function repartir(prospects, appelants, facon) {
 function creerCampagne(o) {
   const c = { id: nouvelId("c"), nom: o.nom, creeLe: new Date().toISOString(), objectif: o.objectif || 0, appelants: o.appelants.slice(), facon: o.facon,
     ids: o.prospects.map((p) => p.id), attribution: repartir(o.prospects, o.appelants, o.facon), description: o.description || "",
-    script: o.script || "", questions: o.questions || [], objectifAppels: o.objectifAppels || 0, creePar: monNom(), maj: new Date().toISOString() };
+    script: o.script || "", questions: o.questions || [], objectifAppels: o.objectifAppels || 0, creePar: monNom(), maj: new Date().toISOString(), equipe: o.equipe || "" };
   etat.campagnes.unshift(c);
   const avant = etat.equipe.appelants.length;
   o.appelants.forEach((a) => { if (!etat.equipe.appelants.includes(a)) etat.equipe.appelants.push(a); });
@@ -3641,13 +3655,14 @@ const DUREE_VERROU = 180000;   // une entreprise reste réservée trois minutes,
 
 const partage = {
   session: null,       // { access, refresh, expire, uid, email }
-  espace: null,        // { id, nom, role, nomMembre, code }
-  membres: [],         // [{ id, nom, email, role, vu_le }]
+  espace: null,        // { id, nom, role, poste, posteDemande, nomMembre, code }
+  membres: [],         // [{ id, nom, email, role, poste, poste_demande, vu_le }]
   curseur: null,       // { tx, n } : le dernier objet reçu
   decalage: 0,         // l'avance de l'horloge du serveur sur celle de l'appareil, en millisecondes
   sortants: new Map(), // « type|cle » : { type, cle, donnees, temps, v } en attente d'envoi
   verrous: new Map(),  // id d'entreprise : { par, nom, jusqua }
   agendas: new Map(),  // id du commercial : { lu, par } : la dernière lecture de son agenda Outlook publié, par n'importe quel membre
+  org: { regions: [], equipes: [] },  // les régions { id, nom } et les équipes { id, nom, region } de l'espace
   monVerrou: null,
   statut: "",          // « ok », « envoi », « reception », « hors-ligne », « erreur », « session »
   message: "",
@@ -3671,10 +3686,101 @@ function ilYa(quand) {
   return "le " + d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 }
 
+/* ---------- Les postes ----------
+   L'encadrement (direction et managers) lance les campagnes, fixe les objectifs, dessine les territoires et règle les modèles
+   d'équipe. Les IC et les téléprospecteurs appellent, prennent les rendez-vous et suivent leurs propres chiffres.
+   Le serveur refuse les objets d'encadrement venant d'un autre poste ; l'interface ne les propose pas. */
+const POSTES = [
+  { code: "directeur_bu", nom: "Directeur BU", famille: "direction", gerant: true },
+  { code: "directeur_regional", nom: "Directeur régional", famille: "direction", gerant: true },
+  { code: "manager_commercial", nom: "Manager commercial", famille: "terrain", gerant: true },
+  { code: "ic_terrain", nom: "IC terrain", famille: "terrain", gerant: false },
+  { code: "manager_vad", nom: "Manager VAD", famille: "vad", gerant: true },
+  { code: "ic_vad", nom: "IC VAD", famille: "vad", gerant: false },
+  { code: "manager_tmk", nom: "Manager TMK", famille: "tmk", gerant: true },
+  { code: "teleprospecteur", nom: "Téléprospecteur", famille: "tmk", gerant: false }
+];
+function posteInfo(code) { return POSTES.find((p) => p.code === code) || null; }
+function nomPoste(code) { const p = posteInfo(code); return p ? p.nom : "Poste à préciser"; }
+function monPoste() { return partageActif() ? partage.espace.poste || "" : ""; }
+function membreDe(idOuNom) {
+  if (!idOuNom) return null;
+  const n = normaliser(idOuNom);
+  return partage.membres.find((m) => m.id === idOuNom) || partage.membres.find((m) => normaliser(m.nom) === n) || null;
+}
+
+/* ---------- L'organisation : régions, équipes, et qui gère quoi ----------
+   La direction BU (administrateur ou directeur BU) gère tout l'espace ; un directeur régional les équipes de ses régions ;
+   un manager son équipe. Les IC et les téléprospecteurs ne gèrent rien. Le serveur applique les mêmes règles. */
+function niveauDe(role, poste) {
+  if (role === "admin" || poste === "directeur_bu") return "bu";
+  if (poste === "directeur_regional") return "region";
+  if (poste === "manager_commercial" || poste === "manager_vad" || poste === "manager_tmk") return "equipe";
+  return "";
+}
+// Hors espace d'équipe, chacun règle tout sur son appareil.
+function monNiveau() { return partageActif() ? niveauDe(partage.espace.role, partage.espace.poste) : "bu"; }
+function estGerant() { return monNiveau() !== ""; }
+function estAdmin() { return partageActif() && partage.espace.role === "admin"; }
+function equipeOrg(id) { return id ? partage.org.equipes.find((e) => e.id === id) || null : null; }
+function regionOrg(id) { return id ? partage.org.regions.find((r) => r.id === id) || null : null; }
+function nomEquipe(id) { const e = equipeOrg(id); return e ? e.nom : id ? "Équipe retirée" : "Toute la BU"; }
+function mesRegions() { return partageActif() ? partage.espace.regions || [] : []; }
+// Gérer une équipe (null : toute la BU).
+function gereEquipe(id) {
+  const n = monNiveau();
+  if (n === "bu") return true;
+  if (!id) return false;
+  if (n === "region") { const e = equipeOrg(id); return !!(e && e.region && mesRegions().includes(e.region)); }
+  if (n === "equipe") return partage.espace.equipe === id;
+  return false;
+}
+// Gérer un membre : son poste et son équipe.
+function gereMembre(m) {
+  if (!m || m.id === monId()) return false;
+  const n = monNiveau(), cible = niveauDe(m.role, m.poste);
+  if (n === "bu") return true;
+  if (n === "region") return cible !== "bu" && cible !== "region" && (!m.equipe || gereEquipe(m.equipe));
+  if (n === "equipe") return cible === "" && (!m.equipe || m.equipe === partage.espace.equipe);
+  return false;
+}
+function equipesGerees() { return partage.org.equipes.filter((e) => gereEquipe(e.id)); }
+// L'équipe d'un objet d'encadrement (campagne, objectif, territoire, réglage, vue) telle que l'appareil la connaît.
+const PORTEES = {
+  campagne: (cle) => { const c = campagneDe(cle); return c ? { equipe: c.equipe || "" } : null; }
+};
+// Ce qui peut partir vers l'espace : le serveur refuse le reste.
+function partageAutorise(type, cle) {
+  const n = monNiveau();
+  if (n === "bu") return true;
+  if (type === "liste") return false;
+  if (type === "equipe") return n !== "";
+  if (type === "vue" && String(cle).indexOf(monId() + ":") === 0) {
+    const v = PORTEES.vue ? PORTEES.vue(cle) : null;
+    if (!v || (v.portee || "moi") === "moi") return true;
+  }
+  if (["campagne", "objectif", "territoire", "reglage", "vue"].includes(type)) {
+    const x = PORTEES[type] ? PORTEES[type](cle) : null;
+    return x ? gereEquipe(x.equipe || null) : n !== "";
+  }
+  return true;
+}
+let dernierRefus = 0;
+function signalerRefus(n) {
+  if (!n || Date.now() - dernierRefus < 60000) return;
+  dernierRefus = Date.now();
+  toast(n > 1 ? n + " modifications sont réservées à l'encadrement : elles restent sur cet appareil." : "Une modification est réservée à l'encadrement : elle reste sur cet appareil.", "erreur");
+}
+function reserveEncadrement(quoi) {
+  if (estGerant()) return false;
+  toast((quoi || "Ce réglage") + " : c'est l'encadrement de l'espace qui s'en charge.", "erreur");
+  return true;
+}
+
 /* ---------- La mémoire de l'appareil ---------- */
 function etatPartageAGarder() {
   return { session: partage.session, espace: partage.espace, curseur: partage.curseur, decalage: partage.decalage, membres: partage.membres, derniere: partage.derniere,
-    agendas: Object.fromEntries(partage.agendas) };
+    agendas: Object.fromEntries(partage.agendas), org: partage.org };
 }
 function sauverPartageMaintenant() { return stock.ecrire("partage", etatPartageAGarder()); }
 const sauverPartage = plusTard(sauverPartageMaintenant, 400);
@@ -3730,6 +3836,7 @@ function entreeSortante(type, cle) {
 // « quand » permet de dater autrement (1 : ne remplir que ce que l'espace ne connaît pas encore).
 function partageNoter(type, cle, champs, quand) {
   if (!partageActif() || cle === undefined || cle === null || cle === "") return;
+  if (!partageAutorise(type, cle)) return;
   const v = valeursLocales(type, String(cle));
   if (!v) return;
   const s = entreeSortante(type, cle), t = quand || horloge();
@@ -3746,6 +3853,7 @@ function partageNoter(type, cle, champs, quand) {
 }
 function partageSupprimer(type, cle) {
   if (!partageActif()) return;
+  if (!partageAutorise(type, cle)) return;
   const s = entreeSortante(type, cle);
   s.donnees._supprime = true; s.temps._supprime = horloge(); s.v++;
   planifierEnvoi();
@@ -3893,6 +4001,7 @@ async function partageEnvoyer() {
       const versions = lot.map((s) => s.v), t0 = Date.now();
       const res = await appelRpc("envoyer", { p_espace: partage.espace.id, p_objets: lot.map((s) => ({ type: s.type, cle: s.cle, donnees: s.donnees, temps: s.temps })) });
       recalerHorloge(res && res.maintenant, t0, Date.now());
+      if (res && res.refuses) signalerRefus(res.refuses);
       lot.forEach((s, i) => { const k = s.type + "|" + s.cle, x = partage.sortants.get(k); if (x && x.v === versions[i]) partage.sortants.delete(k); });
       faits += lot.length;
       if (total > 400) progressionPartage("Envoi vers l'espace de l'équipe", Math.min(faits, total), total);
@@ -4305,13 +4414,58 @@ function finProgression() {
   anim.sortie(s, { y: 8 }).then(() => s.remove());
 }
 
+/* ---------- Le poste de chacun ---------- */
+// Un poste qui change (attribué par l'administrateur, ou choisi) : l'interface suit tout de suite.
+function posteChange(ancien, connu) {
+  if (connu && ancien !== partage.espace.poste) toast(partage.espace.poste ? "Votre poste : " + nomPoste(partage.espace.poste) + "." : "Votre poste est à préciser.");
+  if (appPrete && !$("#app").hidden) { recalculer("etat"); rendreOnglet(false); }
+}
+// Le choix d'un poste : les postes de terrain, de VAD et d'appel d'abord, l'encadrement ensuite.
+function selectPoste(valeur, o) {
+  o = o || {};
+  const opt = (p) => h("option", { value: p.code, selected: p.code === valeur || null }, p.nom);
+  const terrain = POSTES.filter((p) => !p.gerant), encadrement = POSTES.filter((p) => p.gerant);
+  return h("select", { class: "saisie" + (o.petit ? " select-poste" : ""), "aria-label": o.aria || "Poste" },
+    o.vide ? h("option", { value: "", selected: !valeur || null }, o.vide) : null,
+    h("optgroup", { label: o.libelleTerrain || "Terrain, VAD et appels" }, terrain.map(opt)),
+    o.sansEncadrement ? null : h("optgroup", { label: o.libelleEncadrement || "Encadrement" }, encadrement.map(opt)));
+}
+async function choisirMonPoste(code) {
+  if (!partageActif() || !code) return false;
+  const r = await appelRpc("choisir_mon_poste", { p_espace: partage.espace.id, p_poste: code });
+  if (r === "demande") {
+    partage.espace.posteDemande = code; sauverPartage();
+    toast("Votre demande (" + nomPoste(code) + ") part à l'administrateur de l'espace : il la confirmera.");
+  } else {
+    const ancien = partage.espace.poste;
+    partage.espace.poste = code; partage.espace.posteDemande = ""; sauverPartage();
+    if (ancien !== code) { toast("Votre poste : " + nomPoste(code) + "."); posteChange(ancien, false); }
+  }
+  actualiserMembres().catch(() => {});
+  return true;
+}
+// Un membre sans poste à son arrivée dans la nouvelle version : on le lui demande une fois, sans bloquer.
+let posteDemandeVu = false;
+function inviterAChoisirPoste() {
+  if (posteDemandeVu || !partageActif() || partage.espace.poste || partage.espace.posteDemande) return;
+  posteDemandeVu = true;
+  toast("Indiquez votre poste dans l'espace : l'application s'adapte à ce que vous faites.", null, { texte: "Choisir", fn: () => ouvrirEspaceConnecte() });
+}
+
 /* ---------- Entrer dans un espace, en sortir ---------- */
 async function actualiserMembres() {
   if (!partageActif()) return null;
   const x = await appelRpc("infos_espace", { p_espace: partage.espace.id });
   if (!x) { sortirDeLEspace("Vous ne faites plus partie de l'espace « " + partage.espace.nom + " ». Vos données restent sur cet appareil."); return null; }
+  // Ce qui change l'interface : mon rôle, mon poste, mon équipe, mes régions, l'organisation et les membres.
+  const signature = () => [partage.espace.role, partage.espace.poste || "", partage.espace.equipe || "", (partage.espace.regions || []).join(","),
+    JSON.stringify(partage.org), JSON.stringify(partage.membres.map((m) => [m.id, m.nom, m.role, m.poste, m.poste_demande, m.equipe, m.regions]))].join("|");
+  const avant = signature(), ancienPoste = partage.espace.poste || "", connu = !!partage.espace.posteConnu;
   partage.membres = x.membres || [];
-  Object.assign(partage.espace, { nom: x.nom, role: x.role, code: x.code || "", nomMembre: x.nom_membre || partage.espace.nomMembre });
+  Object.assign(partage.espace, { nom: x.nom, role: x.role, code: x.code || "", nomMembre: x.nom_membre || partage.espace.nomMembre,
+    poste: x.poste || "", posteDemande: x.poste_demande || "", posteConnu: true, equipe: x.equipe || "", regions: Array.isArray(x.regions) ? x.regions : [] });
+  partage.org = { regions: Array.isArray(x.org_regions) ? x.org_regions : [], equipes: Array.isArray(x.org_equipes) ? x.org_equipes : [] };
+  if (avant !== signature()) posteChange(ancienPoste, connu);
   recalerHorloge(x.maintenant, Date.now(), Date.now());
   sauverPartage();
   indiquerPartage();
@@ -4341,7 +4495,9 @@ function amorcerPartage() {
 async function entrerDansEspace(espace, ancienEspace) {
   const avaitDesDonnees = !etat.exemple && (etat.prospects.length || Object.keys(etat.etats).length || etat.rdvs.length || etat.campagnes.length);
   const meme = ancienEspace && ancienEspace === espace.id, autre = ancienEspace && ancienEspace !== espace.id;
-  partage.espace = { id: espace.id, nom: espace.nom, role: espace.role || "membre", nomMembre: espace.nom_membre || espace.nomMembre || "", code: espace.code || "" };
+  partage.espace = { id: espace.id, nom: espace.nom, role: espace.role || "membre", nomMembre: espace.nom_membre || espace.nomMembre || "", code: espace.code || "",
+    poste: espace.poste || "", posteDemande: espace.poste_demande || espace.posteDemande || "", equipe: espace.equipe || "", regions: espace.regions || [] };
+  if (!meme) partage.org = { regions: [], equipes: [] };
   partage.alerteSession = false;
   let ajouterLocal = false;
   if (meme) { /* reprise : rien à effacer */ }
@@ -4392,6 +4548,7 @@ function sortirDeLEspace(message) {
   liberer();
   direct.fermer(false);
   partage.espace = null; partage.membres = []; partage.curseur = null; partage.verrous.clear(); partage.agendas.clear();
+  partage.org = { regions: [], equipes: [] };
   partage.sortants.clear();
   sauverSortants(); sauverPartageMaintenant();
   indiquerPartage("");
@@ -4449,7 +4606,16 @@ async function ouvrirEspace(mode, code) {
     code: champTexte("Code d'invitation", { placeholder: "XXXX-XXXX-XXXX", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", value: code ? codeLisible(code) : "" }),
     nom: champTexte("Votre prénom", { placeholder: "Tel qu'il apparaîtra à l'équipe", autocomplete: "given-name", maxlength: 60 }),
     email: champTexte("E-mail", { type: "email", placeholder: "prenom.nom@entreprise.fr", autocomplete: "email", inputmode: "email" }),
-    mdp: champTexte("Mot de passe", { type: "password", autocomplete: "current-password", placeholder: "8 caractères au moins" })
+    mdp: champTexte("Mot de passe", { type: "password", autocomplete: "current-password", placeholder: "8 caractères au moins" }),
+    poste: { el: h("label", { class: "champ" }, h("span", null, "Votre poste")), i: null }
+  };
+  // Le poste : choisi à l'arrivée. En rejoignant, l'encadrement attend la confirmation de l'administrateur.
+  const preparerPoste = () => {
+    const avant = champs.poste.i ? champs.poste.i.value : choix === "creer" ? "directeur_bu" : "";
+    const sel = selectPoste(avant, { vide: choix === "rejoindre" ? "Choisissez votre poste" : null, aria: "Votre poste",
+      libelleEncadrement: choix === "rejoindre" ? "Encadrement, confirmé par l'administrateur" : "Encadrement" });
+    if (champs.poste.i) champs.poste.i.replaceWith(sel); else champs.poste.el.appendChild(sel);
+    champs.poste.i = sel;
   };
   const textes = { connexion: ["Se connecter", "Avec votre e-mail et votre mot de passe."],
     rejoindre: ["Rejoindre", "Avec le code ou le lien d'invitation reçu d'un membre de l'équipe."],
@@ -4458,7 +4624,8 @@ async function ouvrirEspace(mode, code) {
     vider(seg);
     Object.keys(textes).forEach((k) => seg.appendChild(h("button", { type: "button", "aria-pressed": String(k === choix), onclick: () => { choix = k; dessiner(); } }, textes[k][0])));
     vider(zone);
-    const liste = choix === "connexion" ? ["email", "mdp"] : choix === "rejoindre" ? ["code", "nom", "email", "mdp"] : ["nomEspace", "nom", "email", "mdp"];
+    const liste = choix === "connexion" ? ["email", "mdp"] : choix === "rejoindre" ? ["code", "nom", "poste", "email", "mdp"] : ["nomEspace", "nom", "poste", "email", "mdp"];
+    if (choix !== "connexion") preparerPoste();
     champs.mdp.i.autocomplete = choix === "connexion" ? "current-password" : "new-password";
     ajouter(zone, [h("p", { class: "aide" }, textes[choix][1]), liste.map((k) => champs[k].el)]);
     const b = $("#dialogue .actions .btn-plein");
@@ -4472,6 +4639,7 @@ async function ouvrirEspace(mode, code) {
     if (choix === "creer" && !valeur("nomEspace")) return "Donnez un nom à l'espace de l'équipe.";
     if (choix === "rejoindre" && valeur("code").replace(/[^A-Za-z0-9]/g, "").length !== 12) return "Le code d'invitation compte 12 caractères.";
     if (choix !== "connexion" && !valeur("nom")) return "Indiquez votre prénom.";
+    if (choix === "rejoindre" && !champs.poste.i.value) return "Choisissez votre poste.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(valeur("email"))) return "Cette adresse e-mail n'est pas valide.";
     if (choix !== "connexion" && champs.mdp.i.value.length < 8) return "Le mot de passe doit faire au moins 8 caractères.";
     if (!champs.mdp.i.value) return "Indiquez votre mot de passe.";
@@ -4490,7 +4658,7 @@ async function ouvrirEspace(mode, code) {
     }
     const liste = await connecterCompte(email, mdp);
     if (!liste.length) return "Ce compte ne fait partie d'aucun espace. Rejoignez celui de votre équipe avec son code, ou créez-en un.";
-    resultat = { liste, idVoulu };
+    resultat = { liste, idVoulu, poste: choix !== "connexion" && champs.poste.i ? champs.poste.i.value : "" };
     return null;
   };
   const ok = await dialogue("Espace d'équipe", h("div", { style: { display: "grid", gap: "14px" } },
@@ -4501,6 +4669,10 @@ async function ouvrirEspace(mode, code) {
   champs.mdp.i.value = "";
   if (!ok || !resultat) return;
   await entrerDansEspace(await choisirEspace(resultat.liste, resultat.idVoulu || ancienEspace), ancienEspace);
+  if (resultat.poste && partage.espace && resultat.poste !== partage.espace.poste) {
+    try { await choisirMonPoste(resultat.poste); } catch (e) { toast("Votre poste n'a pas pu être enregistré : choisissez-le dans l'espace d'équipe.", "erreur"); }
+  }
+  await rejoindreEquipeInvitee();
 }
 async function ouvrirEspaceConnecte() {
   try { await actualiserMembres(); } catch (e) { gererErreurPartage(e); }
@@ -4516,39 +4688,57 @@ async function ouvrirEspaceConnecte() {
   };
   const choix = await dialogue("Espace « " + esp.nom + " »", (fermer) => {
     const monNomChamp = h("input", { class: "saisie", value: monNom(), maxlength: 60, "aria-label": "Votre prénom dans l'espace" });
-    const membres = h("div", { class: "groupe-liste" }, partage.membres.map((m) => {
-      const moi = m.id === monId();
-      const gerer = admin && !moi ? h("select", { class: "saisie", "aria-label": "Gérer " + m.nom, style: { width: "auto", minHeight: "32px", padding: "2px 30px 2px 10px", fontSize: "13px" },
-        onchange: (ev) => { const v = ev.target.value; if (v) fermer({ action: v, m }); } },
-        h("option", { value: "" }, "Gérer"),
-        h("option", { value: m.role === "admin" ? "membre" : "admin" }, m.role === "admin" ? "Retirer l'administration" : "Nommer administrateur"),
-        h("option", { value: "mdp" }, "Remettre un mot de passe"),
-        h("option", { value: "retirer" }, "Retirer de l'espace")) : null;
-      return h("div", { class: "ligne" },
-        h("span", { class: "avatar" + (enLigne(m) || moi ? " en-ligne" : "") }, initiale(m.nom)),
-        h("span", { style: { display: "grid", minWidth: "0" } }, h("b", { style: { fontWeight: 600 } }, m.nom + (moi ? " (vous)" : "")),
-          h("span", { class: "aide" }, [m.role === "admin" ? "administrateur" : "", moi ? "" : enLigne(m) ? "en ligne" : m.vu_le ? "vu " + ilYa(Date.parse(m.vu_le)) : "jamais connecté", m.email].filter(Boolean).join(", "))),
-        h("span", { class: "fin" }, gerer));
-    }));
-    const invitation = admin ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Inviter l'équipe"),
-      h("p", { class: "aide" }, "Envoyez ce lien à vos collègues (Teams, SMS, e-mail) : ils choisissent leur mot de passe et arrivent dans l'espace. Le code seul fonctionne aussi."),
+    const gerant = estGerant();
+    // Mon poste : libre pour l'administrateur ; pour les autres, terrain, VAD et appels tout de suite, l'encadrement sur demande.
+    const zonePoste = h("div");
+    const dessinerMonPoste = () => {
+      vider(zonePoste);
+      const p = posteInfo(esp.poste);
+      if (!admin && p && p.gerant) {
+        ajouter(zonePoste, h("div", { class: "champ" }, h("span", null, "Votre poste"), h("b", { style: { fontWeight: 600 } }, p.nom),
+          h("p", { class: "aide" }, "Il se change avec l'administrateur de l'espace.")));
+        return;
+      }
+      const sel = selectPoste(esp.poste, { vide: esp.poste ? null : "Choisissez votre poste", aria: "Votre poste", libelleEncadrement: admin ? "Encadrement" : "Encadrement, confirmé par l'administrateur" });
+      sel.addEventListener("change", async () => {
+        if (!sel.value) return;
+        sel.disabled = true;
+        try { await choisirMonPoste(sel.value); }
+        catch (e) { toast(e.message || "Le poste n'a pas changé.", "erreur"); }
+        dessinerMonPoste();
+      });
+      ajouter(zonePoste, h("label", { class: "champ" }, h("span", null, "Votre poste"), sel,
+        esp.posteDemande && !admin ? h("p", { class: "aide" }, "Demande en attente : " + nomPoste(esp.posteDemande) + ".")
+          : h("p", { class: "aide" }, "L'encadrement lance les campagnes et règle l'équipe ; les IC et les téléprospecteurs appellent, prennent les rendez-vous et suivent leurs chiffres.")));
+    };
+    dessinerMonPoste();
+    const demandes = partage.membres.filter((m) => m.poste_demande && gereMembre(m)).length;
+    const org = partage.org, monEquipe = equipeOrg(esp.equipe);
+    const resume = [pluriel(partage.membres.length, "membre"), org.regions.length ? pluriel(org.regions.length, "région") : "", org.equipes.length ? pluriel(org.equipes.length, "équipe") : "",
+      demandes ? pluriel(demandes, "demande de poste", "demandes de poste") : ""].filter(Boolean).join(", ");
+    const invitation = admin || gerant ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Inviter l'équipe"),
+      h("p", { class: "aide" }, "Envoyez ce lien à vos collègues (Teams, SMS, e-mail) : ils choisissent leur mot de passe et leur poste, puis arrivent dans l'espace. Le code seul fonctionne aussi."),
       h("p", { class: "code-invitation" }, codeLisible(esp.code)),
       h("div", { class: "actions" },
         h("button", { class: "btn btn-plein btn-petit", type: "button", onclick: async () => { toast((await copierTexte(lienInvitation(esp.code))) ? "Lien d'invitation copié." : lienInvitation(esp.code)); } }, icone("lien"), "Copier le lien d'invitation"),
         navigator.share ? h("button", { class: "btn btn-petit", type: "button", onclick: () => navigator.share({ title: "Espace d'équipe " + esp.nom, text: "Rejoignez l'espace « " + esp.nom + " » sur " + NOM_OUTIL + " :", url: lienInvitation(esp.code) }).catch(() => {}) }, "Partager") : null,
-        h("button", { class: "btn btn-petit", type: "button", onclick: () => fermer({ action: "code" }) }, "Nouveau code"))) : null;
+        admin ? h("button", { class: "btn btn-petit", type: "button", onclick: () => fermer({ action: "code" }) }, "Nouveau code") : null)) : null;
     return h("div", { style: { display: "grid", gap: "16px" } },
       h("p", { class: "alerte " + (["erreur", "session"].includes(partage.statut) ? "rouge" : partage.statut === "hors-ligne" ? "" : "bleue") }, icone(partage.statut === "hors-ligne" ? "info" : "groupe"), h("span", null, statutTexte())),
       h("label", { class: "champ" }, h("span", null, "Votre prénom dans l'espace"), h("div", { style: { display: "flex", gap: "8px" } }, monNomChamp,
         h("button", { class: "btn btn-petit", type: "button", onclick: () => { const n = monNomChamp.value.trim(); if (n && n !== monNom()) fermer({ action: "nom", nom: n }); } }, "Enregistrer"))),
-      h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, pluriel(partage.membres.length, "membre")), membres),
+      zonePoste,
+      h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Organisation"),
+        h("p", { class: "aide" }, resume + ". " + (monEquipe ? "Votre équipe : « " + monEquipe.nom + " »" + (regionOrg(monEquipe.region) ? ", " + regionOrg(monEquipe.region).nom : "") + "." : "Vous n'êtes dans aucune équipe.")),
+        h("div", { class: "actions", style: { justifyContent: "flex-start" } }, h("button", { class: "btn btn-petit" + (demandes ? " btn-plein" : ""), type: "button", onclick: () => fermer({ action: "organisation" }) },
+          icone("groupe"), gerant ? "Régions, équipes et postes" : "Voir l'organisation"))),
       invitation);
   }, [{ texte: "Se déconnecter", valeur: { action: "deconnexion" }, classe: "btn-danger" }, { texte: "Mot de passe", valeur: { action: "motdepasse" } },
     { texte: "Synchroniser", valeur: { action: "synchro" } }, { texte: "Fermer", valeur: null, classe: "btn-plein" }]);
   if (!choix) return;
-  const m = choix.m;
   try {
     switch (choix.action) {
+      case "organisation": return ouvrirOrganisation();
       case "deconnexion": return seDeconnecter();
       case "motdepasse": return changerMotDePasse();
       case "synchro":
@@ -4560,28 +4750,6 @@ async function ouvrirEspaceConnecte() {
         esp.nomMembre = choix.nom; sauverPartage();
         toast("Votre prénom est maintenant « " + choix.nom + " ».");
         break;
-      case "admin": case "membre":
-        await appelRpc("changer_role", { p_espace: esp.id, p_utilisateur: m.id, p_role: choix.action });
-        toast(m.nom + (choix.action === "admin" ? " est administrateur." : " n'est plus administrateur."));
-        break;
-      case "retirer": {
-        const ok = await dialogue("Retirer " + m.nom + " de l'espace ?", h("p", null, "Il ne verra plus les données de l'équipe. Ses appels et rendez-vous passés restent dans l'espace."),
-          [{ texte: "Annuler", valeur: false }, { texte: "Retirer", valeur: true, classe: "btn-danger" }]);
-        if (ok) { await appelRpc("retirer_membre", { p_espace: esp.id, p_utilisateur: m.id }); toast(m.nom + " ne fait plus partie de l'espace."); }
-        break;
-      }
-      case "mdp": {
-        const ok = await dialogue("Remettre un mot de passe à " + m.nom + " ?", h("p", null, "Son mot de passe actuel ne fonctionnera plus. Vous recevez un mot de passe provisoire à lui transmettre."),
-          [{ texte: "Annuler", valeur: false }, { texte: "Remettre un mot de passe", valeur: true, classe: "btn-plein" }]);
-        if (!ok) break;
-        const r = await appelCompte({ action: "reinitialiser", espace: esp.id, utilisateur: m.id }, true);
-        await dialogue("Mot de passe provisoire de " + m.nom, h("div", { style: { display: "grid", gap: "10px" } },
-          h("p", null, "Transmettez-le de vive voix ou par message privé. " + m.nom + " pourra le changer une fois connecté (« Mot de passe » dans l'espace d'équipe)."),
-          h("p", { class: "code-invitation" }, r.motDePasse),
-          h("div", { class: "actions", style: { justifyContent: "flex-start" } }, h("button", { class: "btn btn-petit", type: "button", onclick: async () => toast((await copierTexte(r.motDePasse)) ? "Mot de passe copié." : r.motDePasse) }, icone("copier"), "Copier"))),
-          [{ texte: "C'est noté", valeur: true, classe: "btn-plein" }]);
-        break;
-      }
       case "code": {
         const ok = await dialogue("Changer le code d'invitation ?", h("p", null, "L'ancien code et l'ancien lien ne fonctionneront plus. Les membres actuels restent dans l'espace."),
           [{ texte: "Annuler", valeur: false }, { texte: "Changer le code", valeur: true, classe: "btn-plein" }]);
@@ -4591,6 +4759,36 @@ async function ouvrirEspaceConnecte() {
     }
   } catch (e) { toast(e.message, "erreur"); }
   return ouvrirEspaceConnecte();
+}
+// Ce que la direction fait d'un membre : l'administration, un mot de passe provisoire, le retrait de l'espace.
+async function actionMembre(action, m) {
+  try {
+    switch (action) {
+      case "admin": case "membre":
+        await appelRpc("changer_role", { p_espace: partage.espace.id, p_utilisateur: m.id, p_role: action });
+        toast(m.nom + (action === "admin" ? " est administrateur." : " n'est plus administrateur."));
+        return true;
+      case "retirer": {
+        const ok = await dialogue("Retirer " + m.nom + " de l'espace ?", h("p", null, "Il ne verra plus les données de l'équipe. Ses appels et rendez-vous passés restent dans l'espace."),
+          [{ texte: "Annuler", valeur: false }, { texte: "Retirer", valeur: true, classe: "btn-danger" }]);
+        if (ok) { await appelRpc("retirer_membre", { p_espace: partage.espace.id, p_utilisateur: m.id }); toast(m.nom + " ne fait plus partie de l'espace."); }
+        return true;
+      }
+      case "mdp": {
+        const ok = await dialogue("Remettre un mot de passe à " + m.nom + " ?", h("p", null, "Son mot de passe actuel ne fonctionnera plus. Vous recevez un mot de passe provisoire à lui transmettre."),
+          [{ texte: "Annuler", valeur: false }, { texte: "Remettre un mot de passe", valeur: true, classe: "btn-plein" }]);
+        if (!ok) return false;
+        const r = await appelCompte({ action: "reinitialiser", espace: partage.espace.id, utilisateur: m.id }, true);
+        await dialogue("Mot de passe provisoire de " + m.nom, h("div", { style: { display: "grid", gap: "10px" } },
+          h("p", null, "Transmettez-le de vive voix ou par message privé. " + m.nom + " pourra le changer une fois connecté (« Mot de passe » dans l'espace d'équipe)."),
+          h("p", { class: "code-invitation" }, r.motDePasse),
+          h("div", { class: "actions", style: { justifyContent: "flex-start" } }, h("button", { class: "btn btn-petit", type: "button", onclick: async () => toast((await copierTexte(r.motDePasse)) ? "Mot de passe copié." : r.motDePasse) }, icone("copier"), "Copier"))),
+          [{ texte: "C'est noté", valeur: true, classe: "btn-plein" }]);
+        return true;
+      }
+    }
+  } catch (e) { toast(e.message, "erreur"); }
+  return false;
 }
 async function changerMotDePasse() {
   const n1 = h("input", { class: "saisie", type: "password", autocomplete: "new-password", "aria-label": "Nouveau mot de passe", placeholder: "8 caractères au moins" });
@@ -4610,10 +4808,12 @@ async function chargerPartage() {
   if (g && g.session) {
     partage.session = g.session; partage.espace = g.espace || null; partage.curseur = g.curseur || null;
     partage.decalage = g.decalage || 0; partage.membres = g.membres || []; partage.derniere = g.derniere || 0;
+    if (g.org && Array.isArray(g.org.regions) && Array.isArray(g.org.equipes)) partage.org = g.org;
     if (g.agendas && typeof g.agendas === "object") Object.entries(g.agendas).forEach(([k, v]) => { if (v && +v.lu) partage.agendas.set(k, { lu: +v.lu, par: v.par || "" }); });
   }
   const s = await stock.lire("partage-sortants");
   if (Array.isArray(s)) s.forEach((x) => { if (x && x.type && x.cle) partage.sortants.set(x.type + "|" + x.cle, x); });
+  perimetre.cle = (await stock.lire("perimetre")) || "";
 }
 let partagePret = false;
 function preparerPartage() {
@@ -4651,14 +4851,282 @@ async function reprendrePartage() {
   direct.ouvrir();
   partageEnvoyer();
   await partageTirer();
-  actualiserMembres().catch(() => {});
+  actualiserMembres().then(() => setTimeout(inviterAChoisirPoste, 1500)).catch(() => {});
 }
 // Un lien d'invitation : #rejoindre=CODE dans l'adresse.
 function codeInvitationDeLAdresse() {
   const m = /[#&]rejoindre=([A-Za-z0-9-]{12,20})/.exec(location.hash || "");
   if (!m) return "";
+  const e = /[#&]equipe=([0-9a-f-]{36})/i.exec(location.hash || "");
+  equipeInvitation = e ? e[1].toLowerCase() : "";
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* rien */ }
   return m[1].replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+
+
+/* L'organisation de l'espace : les régions, les équipes et leurs membres, les postes et les directeurs régionaux.
+   Tout le monde voit l'organisation ; chacun règle ce qui est à son niveau : la direction BU tout l'espace,
+   un directeur régional les équipes de ses régions, un manager son équipe. Le serveur applique les mêmes règles.
+   Le périmètre choisit ce que montrent le phoning, l'agenda et le pilotage : toute la BU, une région, une équipe. */
+
+/* ---------- Le périmètre ---------- */
+const perimetre = { cle: "" };   // « bu », « r:* » (mes régions), « r:<id> », « e:<id> » ; vide : celui par défaut
+function perimetresPossibles() {
+  if (!partageActif()) return [];
+  const n = monNiveau(), l = [], org = partage.org;
+  const equipesDe = (r) => org.equipes.filter((e) => e.region === r);
+  if (n === "bu") {
+    l.push({ cle: "bu", nom: "Toute la BU" });
+    org.regions.forEach((r) => { l.push({ cle: "r:" + r.id, nom: r.nom, groupe: "Régions" }); });
+    org.equipes.forEach((e) => l.push({ cle: "e:" + e.id, nom: e.nom + (regionOrg(e.region) ? ", " + regionOrg(e.region).nom : ""), groupe: "Équipes" }));
+  } else if (n === "region") {
+    const mes = org.regions.filter((r) => mesRegions().includes(r.id));
+    if (mes.length > 1) l.push({ cle: "r:*", nom: "Mes régions" });
+    mes.forEach((r) => l.push({ cle: "r:" + r.id, nom: r.nom, groupe: mes.length > 1 ? "Régions" : "" }));
+    mes.forEach((r) => equipesDe(r.id).forEach((e) => l.push({ cle: "e:" + e.id, nom: e.nom, groupe: "Équipes" })));
+  } else if (n === "equipe" && equipeOrg(partage.espace.equipe)) {
+    l.push({ cle: "e:" + partage.espace.equipe, nom: nomEquipe(partage.espace.equipe) });
+  }
+  return l;
+}
+// Le périmètre en cours : les équipes qu'il couvre (null : toutes) et les membres qu'il couvre (null : tous).
+function perimetreActuel() {
+  const possibles = perimetresPossibles();
+  if (!possibles.length) return { cle: partageActif() ? "moi" : "bu", nom: partageActif() ? "Vous" : "Cet appareil", equipes: null, membres: null, tout: !partageActif() };
+  const choisi = possibles.find((p) => p.cle === perimetre.cle) || possibles[0];
+  let equipes = null;
+  if (choisi.cle === "r:*") equipes = new Set(partage.org.equipes.filter((e) => mesRegions().includes(e.region)).map((e) => e.id));
+  else if (choisi.cle.indexOf("r:") === 0) equipes = new Set(partage.org.equipes.filter((e) => e.region === choisi.cle.slice(2)).map((e) => e.id));
+  else if (choisi.cle.indexOf("e:") === 0) equipes = new Set([choisi.cle.slice(2)]);
+  const membres = equipes ? new Set(partage.membres.filter((m) => m.equipe && equipes.has(m.equipe)).map((m) => m.id)) : null;
+  return { cle: choisi.cle, nom: choisi.nom, equipes, membres, tout: !equipes };
+}
+function choisirPerimetre(cle) {
+  perimetre.cle = cle;
+  stock.ecrire("perimetre", cle);
+  agendaUi.dessine = "";
+  recalculer("perimetre");
+}
+// Le choix du périmètre, en tête des espaces qui en dépendent : seulement s'il y a plusieurs possibilités.
+function selecteurPerimetre() {
+  const l = perimetresPossibles();
+  if (l.length < 2) return null;
+  const actuel = perimetreActuel().cle;
+  const groupes = [];
+  l.forEach((p) => { const g = groupes.find((x) => x.nom === (p.groupe || "")); if (g) g.l.push(p); else groupes.push({ nom: p.groupe || "", l: [p] }); });
+  const opt = (p) => h("option", { value: p.cle, selected: p.cle === actuel || null }, p.nom);
+  const sel = h("select", { class: "saisie select-perimetre", "aria-label": "Périmètre", onchange: (ev) => choisirPerimetre(ev.target.value) },
+    groupes.map((g) => (g.nom ? h("optgroup", { label: g.nom }, g.l.map(opt)) : g.l.map(opt))));
+  return h("label", { class: "perimetre" }, icone("groupe"), sel);
+}
+// Ce qui entre dans le périmètre.
+function membreDuPerimetre(q, uid, nom) {
+  if (!q.membres) return true;
+  if (uid) return q.membres.has(uid);
+  const m = nom ? membreDe(nom) : null;
+  return !!(m && q.membres.has(m.id));
+}
+function campagneDuPerimetre(c, q) {
+  q = q || perimetreActuel();
+  if (q.tout) return true;
+  if (c.equipe && q.equipes.has(c.equipe)) return true;
+  return c.appelants.some((a) => membreDuPerimetre(q, "", a));
+}
+function commercialDuPerimetre(c, q) {
+  q = q || perimetreActuel();
+  return q.tout || membreDuPerimetre(q, c.membre || "", c.nom);
+}
+function appelDuPerimetre(a, q) { return q.tout || membreDuPerimetre(q, a.uid || "", a.par || ""); }
+function rdvDuPerimetre(r, q) {
+  if (q.tout) return true;
+  const c = commercialDe(r.commercial);
+  return (c && commercialDuPerimetre(c, q)) || membreDuPerimetre(q, "", r.prisPar || "");
+}
+
+/* ---------- Les invitations d'une équipe ---------- */
+// Un lien d'invitation peut porter une équipe : la personne qui le suit y entre en arrivant.
+let equipeInvitation = "";
+function lienEquipe(code, equipe) { return lienInvitation(code) + (equipe ? "&equipe=" + equipe : ""); }
+async function rejoindreEquipeInvitee() {
+  const e = equipeInvitation;
+  equipeInvitation = "";
+  if (!e || !partageActif() || partage.espace.equipe) return;
+  try {
+    await appelRpc("choisir_mon_equipe", { p_espace: partage.espace.id, p_equipe: e });
+    await actualiserMembres();
+    toast("Vous êtes dans l'équipe « " + nomEquipe(e) + " ».");
+  } catch (er) { toast("L'équipe de l'invitation n'a pas pu être rejointe : votre encadrement vous y placera.", "erreur"); }
+}
+
+/* ---------- La fenêtre de l'organisation ---------- */
+async function rpcOrganisation(nom, params, succes) {
+  // La liste se redessine après le changement : le choix qui vient de servir rend la main.
+  const actif = document.activeElement;
+  if (actif && $("#sous-vue").contains(actif)) actif.blur();
+  try {
+    const r = await appelRpc(nom, Object.assign({ p_espace: partage.espace.id }, params));
+    await actualiserMembres();
+    if (succes) toast(succes);
+    rafraichirSousVue();
+    return r === null || r === undefined ? true : r;
+  } catch (e) { toast(e.message || "Le changement n'a pas pu se faire.", "erreur"); rafraichirSousVue(); return false; }
+}
+async function demanderNom(titre, valeur, libelle) {
+  const champ = h("input", { class: "saisie", value: valeur || "", maxlength: 60, "aria-label": libelle });
+  const ok = await dialogue(titre, h("label", { class: "champ" }, h("span", null, libelle), champ),
+    [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => (champ.value.trim() ? null : "Indiquez un nom.") }]);
+  return ok ? champ.value.trim() : "";
+}
+// Les postes qu'on peut attribuer à son niveau.
+function postesAttribuables() {
+  const n = monNiveau();
+  if (n === "bu") return POSTES;
+  if (n === "region") return POSTES.filter((p) => p.code !== "directeur_bu" && p.code !== "directeur_regional");
+  if (n === "equipe") return POSTES.filter((p) => !p.gerant);
+  return [];
+}
+function ouvrirOrganisation() {
+  if (!partageActif()) { ouvrirEspace(); return; }
+  if ($("#app").hidden) ouvrirApp(false);
+  ouvrirSousVue((el) => {
+    const n = monNiveau(), org = partage.org;
+    const rang = (m) => { const i = POSTES.findIndex((p) => p.code === m.poste); return i < 0 ? 99 : i; };
+    const tri = (l) => l.slice().sort((a, b) => rang(a) - rang(b) || String(a.nom).localeCompare(String(b.nom), "fr"));
+    const niveauTexte = n === "bu" ? "Vous gérez tout l'espace."
+      : n === "region" ? (mesRegions().length ? "Vous gérez les équipes de " + enListe(mesRegions().map((r) => (regionOrg(r) || { nom: "?" }).nom)) + "." : "Aucune région ne vous est encore confiée : la direction BU vous les attribue.")
+        : n === "equipe" ? (partage.espace.equipe ? "Vous gérez l'équipe « " + nomEquipe(partage.espace.equipe) + " »." : "Vous n'êtes pas encore dans une équipe : votre direction vous y place.")
+          : "L'organisation se règle avec votre encadrement.";
+    ajouter(el, h("div", { class: "entete-vue" }, h("h2", null, "Organisation"),
+      h("p", { class: "aide" }, "Les régions, les équipes et les postes de l'espace « " + partage.espace.nom + " ». " + niveauTexte)));
+    // Un membre : son poste, son équipe, selon ce qu'on peut régler.
+    const ligneMembre = (m) => {
+      const moi = m.id === monId(), gere = gereMembre(m) || (moi && n === "bu");
+      const controles = [];
+      if (gere && !moi) {
+        const permis = postesAttribuables();
+        const sel = h("select", { class: "saisie select-poste", "aria-label": "Poste de " + m.nom },
+          h("option", { value: "", selected: !m.poste || null }, "Poste à préciser"),
+          permis.map((p) => h("option", { value: p.code, selected: p.code === m.poste || null }, p.nom)),
+          m.poste && !permis.some((p) => p.code === m.poste) ? h("option", { value: m.poste, selected: true, disabled: true }, nomPoste(m.poste)) : null);
+        sel.addEventListener("change", () => rpcOrganisation("changer_poste", { p_utilisateur: m.id, p_poste: sel.value || null }, m.nom + " : " + nomPoste(sel.value) + "."));
+        controles.push(sel);
+      }
+      if (gere) {
+        const equipes = n === "bu" ? org.equipes : equipesGerees();
+        const sel = h("select", { class: "saisie select-poste", "aria-label": "Équipe de " + m.nom },
+          h("option", { value: "", selected: !m.equipe || null }, "Sans équipe"),
+          equipes.map((e) => h("option", { value: e.id, selected: e.id === m.equipe || null }, e.nom)));
+        sel.addEventListener("change", () => rpcOrganisation("placer_membre", { p_utilisateur: m.id, p_equipe: sel.value || null },
+          sel.value ? m.nom + " rejoint l'équipe « " + nomEquipe(sel.value) + " »." : m.nom + " n'a plus d'équipe."));
+        controles.push(sel);
+      }
+      const demande = m.poste_demande && gere && !moi && postesAttribuables().some((p) => p.code === m.poste_demande)
+        ? h("span", { class: "demande-poste" }, h("span", null, "Demande : " + nomPoste(m.poste_demande)),
+          h("button", { class: "btn btn-petit btn-plein", type: "button", onclick: () => rpcOrganisation("changer_poste", { p_utilisateur: m.id, p_poste: m.poste_demande }, m.nom + " : " + nomPoste(m.poste_demande) + ".") }, "Confirmer"),
+          h("button", { class: "btn btn-petit", type: "button", onclick: () => rpcOrganisation("changer_poste", { p_utilisateur: m.id, p_poste: m.poste || null }, "Demande de " + m.nom + " refusée.") }, "Refuser"))
+        : m.poste_demande ? h("span", { class: "aide" }, "Demande en attente : " + nomPoste(m.poste_demande)) : null;
+      // L'administration de l'espace (rôle, mot de passe) et le retrait : la direction.
+      const plus = [];
+      if (!moi && estAdmin()) plus.push([m.role === "admin" ? "membre" : "admin", m.role === "admin" ? "Retirer l'administration" : "Nommer administrateur"], ["mdp", "Remettre un mot de passe"]);
+      if (!moi && (estAdmin() || ((n === "bu" || n === "region") && gereMembre(m)))) plus.push(["retirer", "Retirer de l'espace"]);
+      const gerer = plus.length ? h("select", { class: "saisie select-poste", "aria-label": "Gérer " + m.nom, onchange: async (ev) => {
+        const v = ev.target.value;
+        ev.target.value = "";
+        if (v && await actionMembre(v, m)) { await actualiserMembres().catch(() => {}); rafraichirSousVue(); }
+      } }, h("option", { value: "" }, "Gérer"), plus.map(([v, t]) => h("option", { value: v }, t))) : null;
+      return h("div", { class: "ligne ligne-membre", "data-membre": m.id },
+        h("span", { class: "avatar" + (enLigne(m) || moi ? " en-ligne" : "") }, initiale(m.nom)),
+        h("span", { style: { display: "grid", gap: "4px", minWidth: "0", flex: "1" } },
+          h("b", { style: { fontWeight: 600 } }, m.nom + (moi ? " (vous)" : "")),
+          h("span", { class: "aide" }, [nomPoste(m.poste), m.role === "admin" ? "administrateur" : "", moi ? "" : enLigne(m) ? "en ligne" : m.vu_le ? "vu " + ilYa(Date.parse(m.vu_le)) : "jamais connecté"].filter(Boolean).join(", ")),
+          controles.length ? h("span", { class: "controles-membre" }, controles) : null, demande),
+        gerer ? h("span", { class: "fin" }, gerer) : null);
+    };
+    // Une équipe : ses managers, ses membres, ses réglages.
+    const carteEquipe = (e) => {
+      const membres = tri(partage.membres.filter((m) => m.equipe === e.id));
+      const managers = membres.filter((m) => niveauDe(m.role, m.poste) === "equipe");
+      const gere = gereEquipe(e.id), peutRegion = n === "bu" || (n === "region" && gere);
+      const actions = [];
+      if (gere) actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: async () => {
+        const nom = await demanderNom("Renommer l'équipe", e.nom, "Nom de l'équipe");
+        if (nom && nom !== e.nom) rpcOrganisation("modifier_equipe", { p_equipe: e.id, p_nom: nom, p_region: null, p_changer_region: false }, "Équipe renommée : « " + nom + " ».");
+      } }, "Renommer"));
+      if (peutRegion) {
+        const regions = n === "bu" ? org.regions : org.regions.filter((r) => mesRegions().includes(r.id));
+        const sel = h("select", { class: "saisie select-poste", "aria-label": "Région de l'équipe " + e.nom },
+          n === "bu" ? h("option", { value: "", selected: !e.region || null }, "Toute la BU") : null,
+          regions.map((r) => h("option", { value: r.id, selected: r.id === e.region || null }, r.nom)));
+        sel.addEventListener("change", () => rpcOrganisation("modifier_equipe", { p_equipe: e.id, p_nom: null, p_region: sel.value || null, p_changer_region: true },
+          "« " + e.nom + " » : " + (sel.value ? (regionOrg(sel.value) || {}).nom : "toute la BU") + "."));
+        actions.push(sel);
+        actions.push(h("button", { class: "btn btn-petit btn-danger", type: "button", onclick: async () => {
+          const ok = await dialogue("Supprimer l'équipe « " + e.nom + " » ?", h("p", null, membres.length ? "Ses " + pluriel(membres.length, "membre", "membres") + " restent dans l'espace, sans équipe : vous les replacerez." : "Elle n'a aucun membre."),
+            [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
+          if (ok) rpcOrganisation("supprimer_equipe", { p_equipe: e.id }, "Équipe supprimée.");
+        } }, "Supprimer"));
+      }
+      if (gere && partage.espace.code) actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: async () => {
+        const l = lienEquipe(partage.espace.code, e.id);
+        toast((await copierTexte(l)) ? "Lien d'invitation de l'équipe « " + e.nom + " » copié : qui le suit y entre en arrivant." : l);
+      } }, icone("lien"), "Lien d'invitation"));
+      return h("div", { class: "carte-equipe", "data-equipe": e.id },
+        h("div", { class: "entete-equipe" }, h("h4", null, e.nom),
+          h("span", { class: "aide" }, pluriel(membres.length, "membre", "membres") + (managers.length ? ", " + (managers.length > 1 ? "managers : " : "manager : ") + enListe(managers.map((m) => m.nom)) : ""))),
+        membres.length ? h("div", { class: "groupe-liste" }, membres.map(ligneMembre)) : h("p", { class: "aide" }, "Aucun membre pour l'instant."),
+        actions.length ? h("div", { class: "actions", style: { justifyContent: "flex-start" } }, actions) : null);
+    };
+    const boutonEquipe = (region) => h("button", { class: "btn btn-petit", type: "button", onclick: async () => {
+      const nom = await demanderNom("Nouvelle équipe" + (region ? " en " + region.nom : ""), "", "Nom de l'équipe");
+      if (nom) rpcOrganisation("creer_equipe", { p_nom: nom, p_region: region ? region.id : null }, "Équipe « " + nom + " » créée.");
+    } }, icone("plus"), "Ajouter une équipe");
+    // Les régions et leurs équipes.
+    org.regions.forEach((r) => {
+      const dirs = partage.membres.filter((m) => niveauDe(m.role, m.poste) === "region" && (m.regions || []).includes(r.id));
+      const peutEquipe = n === "bu" || (n === "region" && mesRegions().includes(r.id));
+      el.appendChild(h("section", { class: "bloc region-org", "data-region": r.id },
+        h("div", { class: "entete-region" }, h("h3", { class: "titre-section" }, r.nom),
+          n === "bu" ? h("span", { class: "fin" },
+            h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: async () => {
+              const nom = await demanderNom("Renommer la région", r.nom, "Nom de la région");
+              if (nom && nom !== r.nom) rpcOrganisation("modifier_region", { p_region: r.id, p_nom: nom }, "Région renommée : « " + nom + " ».");
+            } }, "Renommer"),
+            h("button", { class: "btn btn-petit btn-texte btn-danger", type: "button", onclick: async () => {
+              const ok = await dialogue("Supprimer la région « " + r.nom + " » ?", h("p", null, "Ses équipes restent, rattachées à toute la BU ; ses directeurs régionaux la perdent."),
+                [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
+              if (ok) rpcOrganisation("supprimer_region", { p_region: r.id }, "Région supprimée.");
+            } }, "Supprimer")) : null),
+        h("p", { class: "aide" }, dirs.length ? (dirs.length > 1 ? "Directeurs régionaux : " : "Directeur régional : ") + enListe(dirs.map((m) => m.nom)) : "Pas encore de directeur régional."),
+        org.equipes.filter((e) => e.region === r.id).map(carteEquipe),
+        peutEquipe ? h("div", { class: "actions", style: { justifyContent: "flex-start" } }, boutonEquipe(r)) : null));
+    });
+    const nationales = org.equipes.filter((e) => !e.region || !regionOrg(e.region));
+    if (nationales.length || n === "bu") el.appendChild(h("section", { class: "bloc region-org" },
+      h("h3", { class: "titre-section" }, org.regions.length ? "Équipes de toute la BU" : "Équipes"),
+      nationales.length ? nationales.map(carteEquipe) : h("p", { class: "aide" }, "Créez les équipes (une agence, une TMK, la VAD), puis rangez-les dans des régions."),
+      n === "bu" ? h("div", { class: "actions", style: { justifyContent: "flex-start" } }, boutonEquipe(null),
+        h("button", { class: "btn btn-petit", type: "button", onclick: async () => {
+          const nom = await demanderNom("Nouvelle région", "", "Nom de la région");
+          if (nom) rpcOrganisation("creer_region", { p_nom: nom }, "Région « " + nom + " » créée.");
+        } }, icone("plus"), "Ajouter une région")) : null));
+    // Les directeurs régionaux et leurs régions : réglés par la direction BU.
+    const directeurs = partage.membres.filter((m) => niveauDe(m.role, m.poste) === "region");
+    if (n === "bu" && directeurs.length && org.regions.length) el.appendChild(h("section", { class: "bloc" },
+      h("h3", { class: "titre-section" }, "Régions des directeurs régionaux"),
+      h("div", { class: "groupe-liste" }, directeurs.map((m) => h("div", { class: "ligne ligne-membre", "data-directeur": m.id },
+        h("span", { class: "avatar" + (enLigne(m) ? " en-ligne" : "") }, initiale(m.nom)),
+        h("span", { style: { display: "grid", gap: "6px", minWidth: "0" } }, h("b", { style: { fontWeight: 600 } }, m.nom),
+          h("div", { class: "puces", role: "group", "aria-label": "Régions de " + m.nom }, org.regions.map((r) => {
+            const a = (m.regions || []).includes(r.id);
+            return puce(r.nom, a, () => rpcOrganisation("regions_directeur", { p_utilisateur: m.id, p_regions: a ? m.regions.filter((x) => x !== r.id) : (m.regions || []).concat(r.id) },
+              m.nom + (a ? " ne gère plus " : " gère maintenant ") + r.nom + "."));
+          }))))))));
+    // Les membres sans équipe.
+    const seuls = tri(partage.membres.filter((m) => !m.equipe || !equipeOrg(m.equipe)));
+    if (seuls.length) el.appendChild(h("section", { class: "bloc" }, h("h3", { class: "titre-section" }, "Sans équipe (" + seuls.length + ")"),
+      h("p", { class: "aide" }, "La direction et les nouveaux arrivants. Placez chacun dans son équipe : ses campagnes et ses chiffres suivent."),
+      h("div", { class: "groupe-liste" }, seuls.map(ligneMembre))));
+  }, "organisation");
 }
 
 
@@ -5690,7 +6158,8 @@ function rendreProspects() {
   // Ce qu'on fait de la sélection.
   const avecTel = sel.filter((p) => p.tel).length;
   r.appendChild(h("div", { class: "actions" },
-    h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("telephone"), "Lancer une campagne"),
+    estGerant() ? h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("telephone"), "Lancer une campagne")
+      : h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => appelerSelection() }, icone("telephone"), "Appeler la sélection"),
     h("button", { class: "btn", type: "button", disabled: sel.length < 2 || null, onclick: () => ouvrirSecteurs() }, icone("groupe"), "Secteurs"),
     h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter")));
   // La liste.
@@ -5999,6 +6468,8 @@ function rendrePhoning() {
   const avecTel = etat.selection.filter((p) => p.tel && !ISSUES_FINALES.includes(etatDe(p).statut)).length;
   ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Phoning"),
     h("p", { class: "aide" }, "Des campagnes tirées de votre sélection sur la carte. Chaque appelant a sa file, les rappels reviennent le bon jour, les rendez-vous partent dans l'agenda.")));
+  const choixPerimetre = selecteurPerimetre();
+  if (choixPerimetre) v.appendChild(choixPerimetre);
   const direct_ = blocDirect();
   if (direct_) v.appendChild(direct_);
   else v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
@@ -6008,8 +6479,25 @@ function rendrePhoning() {
   etat.campagnes.filter((c) => !c.archivee).forEach((c) => fileAppels(c).forEach((p) => { const e = etatDe(p); if (e.statut === "rappeler" && !dus.some((x) => x.p === p)) dus.push({ p, c }); }));
   if (dus.length) v.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, pluriel(dus.length, "rappel à faire", "rappels à faire") + " maintenant."),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => modeAppels(dus.map((x) => x.p), { titre: "Rappels du jour", campagnePour: (p) => (dus.find((x) => x.p === p) || {}).c }) }, "Les appeler")));
-  const actives = etat.campagnes.filter((c) => !c.archivee), terminees = etat.campagnes.filter((c) => c.archivee);
-  if (!actives.length) {
+  const moi = partageActif() ? monNom() : "";
+  const miennes = (c) => (moi && c.appelants.includes(moi) ? 0 : 1);
+  // L'encadrement voit les campagnes de son périmètre ; les autres, celles de leur équipe et celles où ils appellent.
+  const q = perimetreActuel();
+  const visibles = estGerant() ? etat.campagnes.filter((c) => campagneDuPerimetre(c, q))
+    : etat.campagnes.filter((c) => !partageActif() || miennes(c) === 0 || (c.equipe && c.equipe === partage.espace.equipe));
+  const actives = visibles.filter((c) => !c.archivee).sort((a, b) => miennes(a) - miennes(b)), terminees = visibles.filter((c) => c.archivee);
+  if (!estGerant()) {
+    // Les IC et les téléprospecteurs appellent : les campagnes viennent de l'encadrement, la sélection s'appelle sans campagne.
+    v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn" + (actives.length ? "" : " btn-plein"), type: "button", disabled: !avecTel || null, onclick: () => appelerSelection() }, icone("telephone"),
+      avecTel ? "Appeler ma sélection (" + fmt.format(avecTel) + ")" : "Aucun prospect à appeler dans la sélection"),
+      h("span", { class: "aide" }, actives.length ? "Les campagnes sont lancées par l'encadrement : les vôtres viennent en premier." : "Aucune campagne en cours : l'encadrement les lance, et elles apparaîtront ici.")));
+    actives.forEach((c) => v.appendChild(carteCampagne(c)));
+  } else if (partageActif() && monNiveau() !== "bu" && !equipesGerees().length) {
+    // Un manager sans équipe : sa direction l'y place, il lancera ensuite ses campagnes.
+    v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "Vous n'êtes pas encore dans une équipe : votre direction vous y place, puis vous lancerez ses campagnes."),
+      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirOrganisation() }, "Organisation")));
+    actives.forEach((c) => v.appendChild(carteCampagne(c)));
+  } else if (!actives.length) {
     ajouter(v, [h("div", { class: "campagne" },
       h("h3", null, terminees.length ? "Une nouvelle campagne" : "Votre première campagne"),
       h("p", { class: "aide" }, "Choisissez des prospects sur la carte (une zone, quelques filtres), puis lancez la campagne : Gonyali répartit la liste entre vos appelants et compte chaque appel."),
@@ -6028,7 +6516,7 @@ function carteCampagne(c) {
   const seg = (n, coul) => (n > 0 ? h("i", { style: { width: (100 * n / Math.max(1, s.total)) + "%", background: "var(" + coul + ")" } }) : null);
   const moi = partageActif() && monNom() ? bilanDuJour(monNom(), monId()) : null;
   return h("div", { class: "campagne" + (c.archivee ? " terminee" : ""), "data-campagne": c.id },
-    h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ", " + pluriel(s.total, "prospect") + (c.appelants.length ? ", " + enListe(c.appelants) : ""))),
+    h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + (partageActif() && partage.org.equipes.length ? nomEquipe(c.equipe) + ". " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ", " + pluriel(s.total, "prospect") + (c.appelants.length ? ", " + enListe(c.appelants) : ""))),
     h("div", { class: "progres-segments", role: "img", "aria-label": fr(s.appeles + " appelés sur " + s.total + ", dont " + s.rdv + " RDV") },
       seg(s.rdv, "--vert"), seg(s.joints - s.rdv, "--cyan"), seg(s.appeles - s.joints, "--orange")),
     h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.appeles)), " appelés sur " + fmt.format(s.total)),
@@ -6041,8 +6529,23 @@ function carteCampagne(c) {
 }
 
 /* ---------- Lancer une campagne ---------- */
+// Appeler une sélection sans campagne : pour qui n'en lance pas, ou pour une séance rapide.
+function appelerSelection(source, titre) {
+  const l = (source || etat.selection).filter((p) => p.tel && !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p));
+  if (!l.length) { toast("Aucun prospect à appeler dans la sélection.", "erreur"); return; }
+  modeAppels(l.slice(0, 500), { titre: titre || "Ma sélection" });
+}
 async function nouvelleCampagne(source, nomDefaut) {
+  if (reserveEncadrement("Lancer une campagne")) return;
   if (partageActif()) { try { await actualiserMembres(); } catch (e) { /* la liste connue suffit */ } }
+  // L'équipe de la campagne : celle du périmètre en cours si on la gère, sinon la sienne.
+  const equipes = partageActif() ? equipesGerees() : [], bu = monNiveau() === "bu";
+  if (partageActif() && !bu && !equipes.length) { toast("Vous n'êtes pas encore dans une équipe : votre direction vous y place, puis vous lancerez ses campagnes.", "erreur"); return; }
+  const q = perimetreActuel(), duPerimetre = q.cle.indexOf("e:") === 0 ? q.cle.slice(2) : "";
+  const parDefaut = equipes.some((e) => e.id === duPerimetre) ? duPerimetre : equipes.some((e) => e.id === partage.espace.equipe) ? partage.espace.equipe : bu ? "" : equipes[0].id;
+  const choixEquipe = equipes.length ? h("select", { class: "saisie", "aria-label": "Équipe de la campagne" },
+    bu ? h("option", { value: "", selected: !parDefaut || null }, "Toute la BU") : null,
+    equipes.map((e) => h("option", { value: e.id, selected: e.id === parDefaut || null }, e.nom + (regionOrg(e.region) ? ", " + regionOrg(e.region).nom : "")))) : null;
   const tous = (source || etat.selection).filter((p) => !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p));
   const avecTel = tous.filter((p) => p.tel);
   if (!tous.length) { toast("La sélection ne contient aucun prospect à appeler.", "erreur"); return; }
@@ -6052,7 +6555,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const appelants = h("input", { class: "saisie", value: etat.equipe.appelants.join(", "), placeholder: "Prénoms, séparés par des virgules", "aria-label": "Appelants" });
   const liste = () => appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
   // Les membres de l'espace d'équipe (ou les appelants connus) s'ajoutent d'un geste.
-  const proposes = membresPossibles();
+  const proposes = membresPossibles(choixEquipe ? choixEquipe.value : "");
   const choixMembres = h("div", { class: "puces" });
   const dessinerMembres = () => {
     vider(choixMembres);
@@ -6089,6 +6592,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const choix = await dialogue("Lancer une campagne", h("div", { style: { display: "grid", gap: "14px" } },
     h("p", { class: "aide" }, pluriel(tous.length, "prospect à appeler", "prospects à appeler") + " dans la sélection, dont " + fmt.format(avecTel.length) + " avec un téléphone. Les rendez-vous déjà pris, les refus et les clients sont écartés."),
     h("label", { class: "champ" }, h("span", null, "Nom"), nom),
+    choixEquipe ? h("label", { class: "champ" }, h("span", null, "Équipe"), choixEquipe, h("p", { class: "aide" }, "Qui gère cette équipe gère la campagne. Les appelants peuvent venir d'autres équipes.")) : null,
     h("div", { class: "champ" }, h("span", null, "Appelants"), appelants, proposes.length ? choixMembres : null),
     h("div", { class: "champ" }, h("span", null, "Répartition"), choixFacon, explication),
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif), h("label", { class: "champ" }, h("span", null, "Appels par jour et par appelant"), parJour)),
@@ -6102,6 +6606,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const prospects = retenus();
   const qui = liste();
   const c = creerCampagne({ nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui, facon: qui.length > 1 ? facon : "partagee", prospects,
+    equipe: choixEquipe ? choixEquipe.value : "",
     description: source ? "Secteur " + (nomDefaut || "") + "." : descriptionSelection(), script: script.value.trim(), questions: questions.valeur() });
   const parAppelant = qui.length > 1 && facon !== "partagee" ? qui.map((a) => a + " " + fmt.format(idsDe(c, a).length)).join(", ") : "";
   toast("Campagne lancée : " + pluriel(prospects.length, "prospect") + (parAppelant ? " (" + parAppelant + ")" : "") + ".");
@@ -6134,7 +6639,7 @@ function ouvrirCampagne(c) {
     const pct = (a, b) => (b ? fmtPct.format(a / b) : "0 %");
     const r = anneauxSvg([[s.total ? s.appeles / s.total : 0, "--bleu"], [s.appeles ? s.joints / s.appeles : 0, "--cyan"], [c.objectif ? s.rdv / c.objectif : (s.joints ? s.rdv / s.joints : 0), "--vert"]]);
     ajouter(el, [
-      h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
+      h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + (partageActif() && partage.org.equipes.length ? "Équipe : " + nomEquipe(c.equipe) + ". " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
       h("div", { class: "anneaux-bloc" }, r.svg, h("div", { class: "kpi" },
         h("div", null, h("b", null, h("i", { style: { background: "var(--bleu)" } }), fmt.format(s.appeles) + " sur " + fmt.format(s.total)), h("span", null, "appelés, " + pct(s.appeles, s.total))),
         h("div", null, h("b", null, h("i", { style: { background: "var(--cyan)" } }), fmt.format(s.joints)), h("span", null, "joints, " + pct(s.joints, s.appeles) + " des appelés")),
@@ -6142,8 +6647,10 @@ function ouvrirCampagne(c) {
       h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.file)), " dans la file"), h("span", null, h("b", null, fmt.format(s.rappelsDus)), " rappels dus"),
         h("span", null, h("b", null, s.appeles ? fmt1.format(s.tentatives / s.appeles) : "0"), " essai par appelé en moyenne"))
     ]);
-    if (c.appelants.length) {
-      el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Appelants"), h("div", { class: "groupe-liste" }, c.appelants.map((a) => {
+    // L'encadrement suit chaque appelant ; un appelant suit sa propre liste.
+    const suivis = gereEquipe(c.equipe || null) ? c.appelants : c.appelants.filter((a) => normaliser(a) === normaliser(monNom()));
+    if (suivis.length) {
+      el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, estGerant() ? "Appelants" : "Votre liste"), h("div", { class: "groupe-liste" }, suivis.map((a) => {
         const x = statsCampagne(c, a), j = bilanDuJour(a);
         return h("div", { class: "ligne" }, h("span", { class: "avatar" + (partage.membres.some((m) => m.nom === a && enLigne(m)) ? " en-ligne" : "") }, initiale(a)),
           h("span", { style: { display: "grid" } }, h("b", { style: { fontWeight: 600 } }, a), h("span", { class: "aide" }, fmt.format(x.file) + " dans la file, " + fmt.format(x.appeles) + " appelés, " + pluriel(x.rdv, "RDV", "RDV")),
@@ -6158,11 +6665,11 @@ function ouvrirCampagne(c) {
       h("p", { class: "aide" }, [c.script ? "un script d'appel" : "", c.questions && c.questions.length ? pluriel(c.questions.length, "question", "questions") + " : " + c.questions.map((q) => q.texte).join(", ") : ""].filter(Boolean).join(" ; ") + ".")));
     el.appendChild(h("div", { class: "actions" },
       c.archivee ? null : h("button", { class: "btn btn-plein", type: "button", disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler"),
-      h("button", { class: "btn", type: "button", onclick: () => modifierCampagne(c) }, "Modifier"),
+      gereEquipe(c.equipe || null) ? h("button", { class: "btn", type: "button", onclick: () => modifierCampagne(c) }, "Modifier") : null,
       h("button", { class: "btn", type: "button", onclick: () => { etat.filtres.campagne = c.id; recalculer(); montrerOnglet("prospects"); carte.cadrer(c.ids.map((id) => etat.parId.get(id)).filter(Boolean)); } }, icone("carte"), "Sur la carte"),
       h("button", { class: "btn", type: "button", onclick: () => exporterCampagne(c) }, icone("exporter"), "Exporter"),
-      h("button", { class: "btn", type: "button", onclick: () => { majCampagne(c, { archivee: !c.archivee }); toast(c.archivee ? "Campagne terminée : elle passe dans « Campagnes terminées »." : "Campagne reprise."); } }, c.archivee ? "Reprendre" : "Terminer"),
-      h("button", { class: "btn btn-danger", type: "button", onclick: async () => {
+      gereEquipe(c.equipe || null) ? h("button", { class: "btn", type: "button", onclick: () => { majCampagne(c, { archivee: !c.archivee }); toast(c.archivee ? "Campagne terminée : elle passe dans « Campagnes terminées »." : "Campagne reprise."); } }, c.archivee ? "Reprendre" : "Terminer") : null,
+      !gereEquipe(c.equipe || null) ? null : h("button", { class: "btn btn-danger", type: "button", onclick: async () => {
         const ok = await dialogue("Supprimer la campagne ?", h("p", null, "Les prospects gardent leurs statuts, notes et rendez-vous ; seuls la campagne et son suivi disparaissent" + (partageActif() ? ", pour toute l'équipe." : ".")),
           [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
         if (!ok) return;
@@ -6622,8 +7129,19 @@ function blocModeles(script, questions) {
     toast("Modèle « " + m.nom + " » repris : adaptez-le à votre offre.");
   })));
 }
-function membresPossibles() { return partage.espace ? partage.membres.map((m) => m.nom).filter(Boolean) : etat.equipe.appelants.slice(); }
+// Les appelants proposés : les téléprospecteurs d'abord, puis les membres de l'équipe, puis les autres.
+function membresPossibles(equipe) {
+  if (!partage.espace) return etat.equipe.appelants.slice();
+  const rang = (m) => (m.poste === "teleprospecteur" ? 0 : 2) + (equipe && m.equipe === equipe ? 0 : 1);
+  return partage.membres.slice().sort((a, b) => rang(a) - rang(b) || String(a.nom).localeCompare(String(b.nom), "fr")).map((m) => m.nom).filter(Boolean);
+}
 async function modifierCampagne(c) {
+  if (reserveEncadrement("Modifier une campagne")) return;
+  if (!gereEquipe(c.equipe || null)) { toast("Cette campagne est gérée par l'encadrement de l'équipe « " + nomEquipe(c.equipe) + " ».", "erreur"); return; }
+  const equipes = partageActif() ? equipesGerees() : [], bu = monNiveau() === "bu";
+  const choixEquipe = equipes.length ? h("select", { class: "saisie", "aria-label": "Équipe de la campagne" },
+    bu ? h("option", { value: "", selected: !c.equipe || null }, "Toute la BU") : null,
+    equipes.map((e) => h("option", { value: e.id, selected: e.id === c.equipe || null }, e.nom))) : null;
   const nom = h("input", { class: "saisie", value: c.nom, "aria-label": "Nom de la campagne" });
   const objectif = h("input", { class: "saisie", type: "number", min: 0, step: 1, value: c.objectif || 0, "aria-label": "Rendez-vous visés" });
   const parJour = h("input", { class: "saisie", type: "number", min: 0, step: 5, value: c.objectifAppels || 0, "aria-label": "Appels par jour et par appelant" });
@@ -6636,6 +7154,7 @@ async function modifierCampagne(c) {
   const rerepartir = h("input", { type: "checkbox" });
   const ok = await dialogue("Modifier la campagne", h("div", { style: { display: "grid", gap: "14px" } },
     h("label", { class: "champ" }, h("span", null, "Nom"), nom),
+    choixEquipe ? h("label", { class: "champ" }, h("span", null, "Équipe"), choixEquipe) : null,
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif), h("label", { class: "champ" }, h("span", null, "Appels par jour et par appelant"), parJour)),
     h("label", { class: "champ" }, h("span", null, "Appelants"), appelants),
     c.facon !== "partagee" ? h("label", { class: "ligne", style: { padding: "0" } }, rerepartir, h("span", null, "Répartir à nouveau les prospects jamais appelés entre ces appelants")) : null,
@@ -6647,6 +7166,7 @@ async function modifierCampagne(c) {
   const qui = appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
   const champs = { nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui,
     script: script.value.trim(), questions: questions.valeur() };
+  if (choixEquipe && choixEquipe.value !== (c.equipe || "")) champs.equipe = choixEquipe.value;
   if (ajout.checked && nouveaux.length) {
     champs.ids = c.ids.concat(nouveaux.map((p) => p.id));
     champs.attribution = Object.assign({}, c.attribution, repartir(nouveaux, qui, qui.length > 1 ? c.facon : "partagee"));
@@ -6672,11 +7192,16 @@ const DUREES = [20, 30, 45, 60, 90, 120];
 const AVANCE = 10;        // arriver dix minutes avant l'heure
 const VISITE = 20;        // une visite en passant
 
-function commercialActif() {
-  const l = etat.equipe.commerciaux;
+// Le commercial affiché : celui choisi s'il est dans la liste, sinon soi-même si l'on va en rendez-vous, sinon le premier.
+function commercialActif(liste) {
+  const l = liste || etat.equipe.commerciaux;
   if (!l.length) return null;
-  let c = commercialDe(etat.agenda.commercial);
-  if (!c) { c = l[0]; etat.agenda.commercial = c.id; }
+  let c = l.find((x) => x.id === etat.agenda.commercial);
+  if (!c) {
+    const nom = normaliser(monNom());
+    c = (partageActif() && l.find((x) => x.membre === monId() || (!x.membre && nom && normaliser(x.nom) === nom))) || l[0];
+    etat.agenda.commercial = c.id;
+  }
   return c;
 }
 function jourActif(c) {
@@ -6692,7 +7217,8 @@ const posDe = (x) => (x && x.lat !== null && x.lat !== undefined ? [x.lat, x.lon
 /* ---------- Le plan d'une journée : les points, les trajets, les horaires ---------- */
 function planDe(c, date) {
   const avecOccupes = rdvsDu(c.id, date), occupes = avecOccupes.filter((r) => r.type === "occupe"), tous = avecOccupes.filter((r) => r.type !== "occupe");
-  const places = tous.filter((r) => posDe(r));
+  const distance = c.canal === "distance";
+  const places = distance ? [] : tous.filter((r) => posDe(r));
   const points = [], lieux = lieuxJournee(c, date);
   if (lieux.depart && places.length) points.push({ type: "depart", lat: lieux.depart.lat, lon: lieux.depart.lon, label: lieux.depart.label, lieu: lieux.depart.type });
   places.forEach((r) => points.push({ type: r.type === "visite" ? "visite" : "rdv", lat: r.lat, lon: r.lon, rdv: r }));
@@ -6703,7 +7229,8 @@ function planDe(c, date) {
     route = { cle, legs: points.slice(1).map((x, i) => trajetEstime([points[i].lat, points[i].lon], [x.lat, x.lon])), trace: null, estime: true, enCours: false, echec: false };
     agendaUi.plans.set(cle, route);
   }
-  return { c, date, cle, points, lieux, legs: route.legs, trace: route.trace, estime: route.estime, route, sansPosition: tous.filter((r) => !posDe(r)), tous, occupes };
+  return { c, date, cle, points, lieux, legs: route.legs, trace: route.trace, estime: route.estime, route, sansPosition: distance ? [] : tous.filter((r) => !posDe(r)), tous, occupes,
+    aDistance: distance ? tous.slice().sort((a, b) => minutesDe(a.heure) - minutesDe(b.heure)) : [] };
 }
 async function calculerRoute(plan) {
   const r = plan.route;
@@ -6764,7 +7291,17 @@ function rendreAgenda(ouverture) {
   vider(v);
   ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Agenda"),
     h("p", { class: "aide" }, "Les rendez-vous à venir de chaque commercial, la route de la journée, et ce qu'il peut faire entre deux rendez-vous.")));
-  const liste = etat.equipe.commerciaux;
+  // L'encadrement voit les commerciaux de son périmètre ; les autres voient toute l'équipe (pour poser des rendez-vous).
+  const q = perimetreActuel(), choixPerimetre = selecteurPerimetre();
+  if (choixPerimetre) v.appendChild(choixPerimetre);
+  const liste = estGerant() ? etat.equipe.commerciaux.filter((x) => commercialDuPerimetre(x, q)) : etat.equipe.commerciaux;
+  if (!liste.length && etat.equipe.commerciaux.length) {
+    ajouter(v, h("div", { class: "campagne" }, h("h3", null, "Aucun commercial dans « " + q.nom + " »"),
+      h("p", { class: "aide" }, "Les commerciaux reliés à un membre de ce périmètre apparaissent ici. Reliez-les dans l'équipe, ou choisissez un autre périmètre."),
+      h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: ouvrirEquipe }, icone("groupe"), "L'équipe"))));
+    carte.dessinerJournee(null);
+    return;
+  }
   if (!liste.length) {
     ajouter(v, [h("div", { class: "campagne" }, h("h3", null, "Votre équipe d'abord"),
       h("p", { class: "aide" }, "Ajoutez vos commerciaux, l'adresse de leur agence et, s'ils partent parfois de chez eux, celle de leur domicile : Gonyali calcule leurs journées. Les rendez-vous arrivent du phoning, d'un fichier Excel, ou se saisissent ici."),
@@ -6773,7 +7310,7 @@ function rendreAgenda(ouverture) {
     carte.dessinerJournee(null);
     return;
   }
-  const c = commercialActif(), date = jourActif(c), semaine = etat.agenda.vue === "semaine";
+  const c = commercialActif(liste), date = jourActif(c), semaine = etat.agenda.vue === "semaine";
   // Ce qui attend : saisir dans le CRM, confirmer la veille, relancer.
   const saisir = aSaisir(), confirmer = aConfirmer(), relancer = aRelancer();
   if (saisir.length) v.appendChild(h("div", { class: "alerte bleue" }, icone("copier"), h("p", null, pluriel(saisir.length, "rendez-vous à saisir", "rendez-vous à saisir") + " dans le CRM."),
@@ -6790,7 +7327,7 @@ function rendreAgenda(ouverture) {
     etat.agenda.commercial = x.id; etat.agenda.tous = false; if (!semaine) etat.agenda.date = ""; enregistrerReglages(); rendreAgenda(true);
   }, compte(rdvsAVenir(x.id).length))), semaine && liste.length > 1 ? puce("Toute l'équipe", !!etat.agenda.tous, () => { etat.agenda.tous = !etat.agenda.tous; enregistrerReglages(); rendreAgenda(true); }) : null));
   if (semaine) {
-    semaineAgenda(v, c, date);
+    semaineAgenda(v, c, date, liste);
     v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: () => ouvrirPriseRdv(null, { commercial: c.id, date: date < aujourdhui() ? aujourdhui() : date }) }, icone("plus"), "Ajouter un rendez-vous"),
       etat.equipe.commerciaux.some((x) => x.ics) ? h("button", { class: "btn", type: "button", onclick: () => actualiserAgendasOutlook(true) }, icone("calendrier"), "Mettre à jour depuis Outlook") : null));
     carte.dessinerJournee(null);
@@ -6818,21 +7355,21 @@ function rendreAgenda(ouverture) {
       plan.points.length > 1 ? h("span", null, h("b", null, fmt.format(Math.round(hor.km))), " km") : null,
       plan.points.length > 1 ? h("span", null, h("b", null, dureeTexte(hor.route)), " de route" + (plan.estime ? ", estimé" : "")) : null,
       hor.retour !== null && plan.points.length > 1 ? h("span", null, "retour vers ", h("b", null, heureTexte(hor.retour))) : null) : h("p", { class: "aide" }, "Aucun rendez-vous ce jour-là pour " + c.nom + ".")));
-  if (c.agence && c.domicile) {
+  if (c.agence && c.domicile && c.canal !== "distance") {
     const ch = choixJournee(c, date);
     const choix = (titre, cle, valeur) => [h("span", { class: "titre-section", style: { padding: "0" } }, titre),
       h("div", { class: "segments", role: "group", "aria-label": titre + " de la journée" }, LIEUX.map(([k, t]) =>
         h("button", { type: "button", "aria-pressed": String(valeur === k), onclick: () => { if (valeur !== k) changerJournee(c, date, { [cle]: k }); } }, t)))];
     v.appendChild(h("div", { class: "choix-journee" }, choix("Départ", "depart", ch.depart), choix("Retour", "retour", ch.retour)));
   }
-  if (!lieuHabituel(c) && plan.tous.length) v.appendChild(h("div", { class: "alerte bleue" }, icone("position"), h("p", null, "Sans agence ni domicile pour " + c.nom + ", la journée commence au premier rendez-vous."),
+  if (!lieuHabituel(c) && plan.tous.length && c.canal !== "distance") v.appendChild(h("div", { class: "alerte bleue" }, icone("position"), h("p", null, "Sans agence ni domicile pour " + c.nom + ", la journée commence au premier rendez-vous."),
     h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirEquipe }, "Le régler")));
   if (plan.sansPosition.length) v.appendChild(h("div", { class: "alerte" }, icone("info"), h("p", null, pluriel(plan.sansPosition.length, "rendez-vous n'est pas encore placé", "rendez-vous ne sont pas encore placés") + " sur la carte."),
     h("button", { class: "btn btn-petit", type: "button", onclick: () => placerRdvs(true) }, "Les placer")));
   if (plan.tous.length) v.appendChild(friseDe(plan, hor));
   if (plan.occupes.length) v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Aussi dans l'agenda Outlook"), h("div", { class: "groupe-liste" }, plan.occupes.map((r) =>
     h("button", { class: "ligne", type: "button", onclick: () => ouvrirRdvFiche(r) }, icone("calendrier"), h("span", null, (r.duree >= 1440 ? "Toute la journée" : heureTexte(minutesDe(r.heure)) + " à " + heureTexte(minutesDe(r.heure) + r.duree)) + " : " + (r.titre || "Occupé")), h("span", { class: "fin" }, icone("chevron")))))));
-  if (!plan.tous.length && date >= aujourdhui() && ![0, 6].includes(jourSemaine(date))) v.appendChild(h("div", { class: "campagne" }, h("h3", null, "Une journée libre"),
+  if (!plan.tous.length && c.canal !== "distance" && date >= aujourdhui() && ![0, 6].includes(jourSemaine(date))) v.appendChild(h("div", { class: "campagne" }, h("h3", null, "Une journée libre"),
     h("p", { class: "aide" }, "Préparez une tournée de prospection : de bons prospects proches les uns des autres, dans l'ordre, avec les heures de passage."),
     h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: () => preparerTournee(c, date) }, icone("route"), "Préparer une tournée de prospection"))));
   v.appendChild(h("div", { class: "actions" },
@@ -6914,6 +7451,10 @@ function friseDe(plan, hor) {
     const finDernier = minutesDe(P[k - 1].rdv.heure) + P[k - 1].rdv.duree, libre = hor.finJour - (finDernier + plan.legs[k - 1].duree);
     if (libre >= 45) ligneTrou(dureeTexte(libre) + " avant la fin de journée : sur le chemin du retour", [P[k - 1].lat, P[k - 1].lon], [P[k].lat, P[k].lon], libre, finDernier);
   }
+  plan.aDistance.forEach((r) => ul.appendChild(h("li", { class: "rdv" }, h("span", { class: "heure" }, heureTexte(minutesDe(r.heure))), h("span", { class: "point" }),
+    h("div", null, h("strong", null, r.titre || "Rendez-vous"), h("span", { class: "sous" }, [dureeTexte(r.duree), "à distance", r.ville || ""].filter(Boolean).join(", ")),
+      r.tel ? h("span", { class: "sous" }, h("a", { href: "tel:" + r.tel.replace(/\s/g, "") }, r.tel)) : null),
+    h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Ouvrir le rendez-vous", onclick: () => ouvrirRdvFiche(r) }, icone("chevron")))));
   plan.sansPosition.forEach((r) => ul.appendChild(h("li", { class: "rdv" }, h("span", { class: "heure" }, heureTexte(minutesDe(r.heure))), h("span", { class: "point" }),
     h("div", null, h("strong", null, r.titre || "Rendez-vous"), h("span", { class: "sous" }, "Pas encore placé sur la carte")),
     h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Ouvrir le rendez-vous", onclick: () => ouvrirRdvFiche(r) }, icone("chevron")))));
@@ -6983,18 +7524,26 @@ function ouvrirRdvFiche(r) {
 // Les meilleurs créneaux des deux prochaines semaines : le moins de route en plus, le plus tôt, sans trou inutile.
 function creneauxConseilles(cible, duree, commerciaux) {
   const res = [];
-  if (!posDe(cible)) return res;
+  const places = posDe(cible);
   const auj = aujourdhui(), maintenant = maintenantMinutes();
   for (let j = 0; j < 14; j++) {
     const date = ajouterJours(auj, j), js = jourSemaine(date);
     if (js === 0 || js === 6) continue;
     for (const c of commerciaux) {
+      const distance = c.canal === "distance";
+      if (!distance && !places) continue;
       const debutJ = minutesDe(c.debut) || 510, finJ = minutesDe(c.fin) || 1110;
       const rdvs = rdvsDu(c.id, date);
       let meilleur = null;
       for (let s = Math.ceil((debutJ + 30) / 30) * 30; s + duree <= finJ; s += 30) {
         if (j === 0 && s < maintenant + 90) continue;
-        if (rdvs.some((r) => { const a = minutesDe(r.heure); return s < a + r.duree && a < s + duree; })) continue;
+        if (rdvs.some((r) => { const a = minutesDe(r.heure); return s < a + r.duree + (distance ? 10 : 0) && a < s + duree + (distance ? 10 : 0); })) continue;
+        if (distance) {
+          // À distance : le premier créneau libre hors de la pause de midi, en regroupant les rendez-vous de la journée.
+          const cout = j * 4 + (s >= 720 && s < 810 ? 25 : 0) + (rdvs.length ? 0 : 6) + (s - debutJ) / 600;
+          if (!meilleur || cout < meilleur.cout) meilleur = { date, minutes: s, c, cout, detour: 0, prev: null, lieu: "", dist: null, distance: true };
+          continue;
+        }
         const prev = rdvs.filter((r) => minutesDe(r.heure) + r.duree <= s).pop() || null;
         const next = rdvs.find((r) => minutesDe(r.heure) >= s + duree) || null;
         const lieux = lieuxJournee(c, date);
@@ -7013,6 +7562,7 @@ function creneauxConseilles(cible, duree, commerciaux) {
   return res.sort((a, b) => a.cout - b.cout).slice(0, 3);
 }
 function texteCreneau(x) {
+  if (x.distance) return { titre: majuscule(jourTexte(x.date)) + ", " + heureTexte(x.minutes), sous: "avec " + x.c.nom + ", à distance (téléphone ou visio)" };
   const lien = x.prev ? "à " + fmt1.format(x.dist) + " km de son rendez-vous de " + heureTexte(minutesDe(x.prev.heure))
     : x.dist !== null ? "à " + fmt1.format(x.dist) + " km de " + (x.lieu === "domicile" ? "chez lui" : "son agence") : "";
   return { titre: majuscule(jourTexte(x.date)) + ", " + heureTexte(x.minutes), sous: "avec " + x.c.nom + (lien ? ", " + lien : "") + ", " + (x.detour < 2 ? "presque pas de route en plus" : Math.round(x.detour) + " min de route en plus") };
@@ -7037,7 +7587,7 @@ function ouvrirPriseRdv(p, ctx) {
     vider(creneaux);
     if (!cible) return;
     if (!com.length) { creneaux.appendChild(h("p", { class: "aide" }, "Ajoutez un commercial pour voir les créneaux conseillés.")); return; }
-    if (!posDe(cible)) { creneaux.appendChild(h("p", { class: "aide" }, "Cette entreprise n'est pas encore placée sur la carte : pas de créneau conseillé.")); return; }
+    if (!posDe(cible) && !com.some((x) => x.canal === "distance")) { creneaux.appendChild(h("p", { class: "aide" }, "Cette entreprise n'est pas encore placée sur la carte : pas de créneau conseillé.")); return; }
     const l = creneauxConseilles(cible, Number(duree.value), com);
     if (!l.length) { creneaux.appendChild(h("p", { class: "aide" }, "Aucun créneau libre dans les deux prochaines semaines.")); return; }
     creneaux.appendChild(h("span", { class: "titre-section", style: { padding: "0" } }, "Créneaux conseillés"));
@@ -7131,11 +7681,25 @@ async function ouvrirEquipe() {
     }, 250));
     return h("div", { class: "champ" }, h("span", null, titre), champ, sugg, aide ? h("p", { class: "aide" }, aide) : null);
   };
+  const gerant = estGerant();
+  const aMoi = (c) => partageActif() && (c.membre === monId() || (!c.membre && !!monNom() && normaliser(c.nom) === normaliser(monNom())));
+  // Chacun règle sa fiche ; l'encadrement, celles des commerciaux qu'il gère (la direction BU, toutes).
+  const geree = (c) => monNiveau() === "bu" || (c.membre ? gereMembre(membreDe(c.membre)) : gerant);
+  const modifiable = (c) => aMoi(c) || geree(c);
+  // Les IC de l'espace, gérés à son niveau, qui ne sont pas encore dans la liste des commerciaux.
+  const icAbsents = () => (partageActif() ? partage.membres.filter((m) => (m.poste === "ic_terrain" || m.poste === "ic_vad") && (monNiveau() === "bu" || gereMembre(m))
+    && !copie.some((c) => c.membre === m.id || (!c.membre && normaliser(c.nom) === normaliser(m.nom)))) : []);
+  const nouveauCommercial = (o) => Object.assign({ id: nouvelId("v"), nom: "", agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30", canal: "terrain" }, o);
   const dessiner = () => {
     vider(liste);
     saisies.length = 0;
     copie.forEach((c, i) => {
-      const nom = h("input", { class: "saisie", value: c.nom, placeholder: "Prénom", "aria-label": "Prénom du commercial " + (i + 1) });
+      if (!modifiable(c)) {
+        liste.appendChild(h("div", { class: "ligne" }, h("span", { class: "avatar" }, initiale(c.nom)), h("span", null, c.nom),
+          h("span", { class: "aide fin" }, c.canal === "distance" ? "à distance" : c.agence ? c.agence.label.split(",")[0] : "")));
+        return;
+      }
+      const nom = h("input", { class: "saisie", value: c.nom, placeholder: "Prénom", "aria-label": "Prénom du commercial " + (i + 1), readonly: geree(c) ? null : true });
       nom.addEventListener("input", () => { c.nom = nom.value; });
       const debut = h("input", { class: "saisie", type: "time", step: 900, value: c.debut || "08:30", "aria-label": "Début de journée" });
       debut.addEventListener("change", () => { c.debut = debut.value || "08:30"; });
@@ -7149,9 +7713,17 @@ async function ouvrirEquipe() {
         LIEUX.forEach(([k, t]) => habituel.appendChild(h("button", { type: "button", "aria-pressed": String(c.habituel === k), onclick: () => { c.habituel = k; dessinerHabituel(); } }, t)));
       };
       dessinerHabituel();
+      // Sur place (IC terrain) ou à distance (IC VAD : téléphone ou visio, pas de route).
+      const canal = h("div", { class: "segments", role: "group", "aria-label": "Rendez-vous" + (c.nom ? " de " + c.nom : "") });
+      const dessinerCanal = () => {
+        vider(canal);
+        [["terrain", "Sur place"], ["distance", "À distance"]].forEach(([k, t]) => canal.appendChild(h("button", { type: "button", "aria-pressed": String((c.canal || "terrain") === k), onclick: () => { c.canal = k; dessinerCanal(); } }, t)));
+      };
+      dessinerCanal();
       liste.appendChild(h("div", { class: "campagne", style: { background: "var(--remplissage-2)" } },
-        h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, nom, h("button", { class: "btn btn-rond btn-texte btn-danger", type: "button", "aria-label": "Retirer " + (c.nom || "ce commercial"),
-          onclick: () => { copie.splice(i, 1); dessiner(); } }, icone("poubelle"))),
+        h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, nom, geree(c) ? h("button", { class: "btn btn-rond btn-texte btn-danger", type: "button", "aria-label": "Retirer " + (c.nom || "ce commercial"),
+          onclick: () => { copie.splice(i, 1); dessiner(); } }, icone("poubelle")) : null),
+        h("div", { class: "champ" }, h("span", null, "Rendez-vous"), canal, h("p", { class: "aide" }, "À distance : par téléphone ou en visio, sans route à calculer.")),
         champAdresse(c, "agence", "Agence"),
         champAdresse(c, "domicile", "Domicile", "Pour les jours où il part de chez lui. L'adresse exacte reste sur cet appareil ; l'équipe n'en voit que la commune."),
         h("div", { class: "champ" }, h("span", null, "Départ habituel"), habituel, h("p", { class: "aide" }, "Chaque jour de l'agenda peut partir de l'autre lieu, et rentrer à l'un ou à l'autre.")),
@@ -7160,13 +7732,19 @@ async function ouvrirEquipe() {
           h("div", { style: { display: "grid", gap: "6px", marginTop: "6px" } }, ics,
             h("p", { class: "aide" }, "Les rendez-vous posés dans le CRM arrivent dans son Outlook : avec ce lien, Gonyali les lit tout seul. Dans Outlook sur le web : Paramètres, Calendrier, Calendriers partagés, Publier un calendrier, puis copiez le lien ICS. « Peut afficher les titres et les lieux » suffit. Si votre entreprise ne l'autorise pas, importez un fichier .ics exporté d'Outlook.")))));
     });
-    liste.appendChild(h("button", { class: "btn", type: "button", onclick: () => { copie.push({ id: nouvelId("v"), nom: "", agence: null, domicile: null, habituel: "agence", debut: "08:30", fin: "18:30" }); dessiner(); const champs = $$("input[aria-label^='Prénom du commercial']", liste); if (champs.length) champs[champs.length - 1].focus(); } }, icone("plus"), "Ajouter un commercial"));
+    const absents = gerant ? icAbsents() : [];
+    if (gerant) liste.appendChild(h("div", { class: "actions", style: { justifyContent: "flex-start" } },
+      h("button", { class: "btn", type: "button", onclick: () => { copie.push(nouveauCommercial()); dessiner(); const champs = $$("input[aria-label^='Prénom du commercial']", liste); if (champs.length) champs[champs.length - 1].focus(); } }, icone("plus"), "Ajouter un commercial"),
+      absents.length ? h("button", { class: "btn", type: "button", onclick: () => { absents.forEach((m) => copie.push(nouveauCommercial({ nom: m.nom, membre: m.id, canal: m.poste === "ic_vad" ? "distance" : "terrain" }))); dessiner(); } },
+        icone("groupe"), "Ajouter les IC de l'espace (" + absents.length + ")") : null));
+    else if (partageActif() && !copie.some(aMoi) && (monPoste() === "ic_terrain" || monPoste() === "ic_vad"))
+      liste.appendChild(h("button", { class: "btn", type: "button", onclick: () => { copie.push(nouveauCommercial({ nom: monNom(), membre: monId(), canal: monPoste() === "ic_vad" ? "distance" : "terrain" })); dessiner(); } }, icone("plus"), "M'ajouter comme commercial"));
   };
   dessiner();
   const ok = await dialogue("L'équipe", h("div", { style: { display: "grid", gap: "16px" } },
     h("p", { class: "aide" }, "Les commerciaux qui vont aux rendez-vous : leur agence, leur domicile s'ils partent parfois de chez eux, et leurs heures. Les appelants passent les campagnes de phoning."),
     h("div", { class: "champ" }, h("span", null, "Commerciaux"), liste),
-    h("label", { class: "champ" }, h("span", null, "Appelants"), appelants)),
+    gerant ? h("label", { class: "champ" }, h("span", null, "Appelants"), appelants) : h("p", { class: "aide" }, "Votre fiche se règle ici ; le reste de l'équipe, c'est l'encadrement.")),
     [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => {
       if (copie.some((c) => !c.nom.trim())) return "Chaque commercial a besoin d'un prénom.";
       const enSuspens = saisies.find((s) => s.champ.value.trim() && (!s.c[s.cle] || s.c[s.cle].label !== s.champ.value.trim()));
@@ -7320,7 +7898,7 @@ function construireSecteurs(v) {
           principales.length ? h("p", { class: "sous" }, "Autour de " + enListe(principales)) : null,
           h("div", { class: "actions" },
             h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.cadrer(g.prospects) }, icone("carte"), "Voir"),
-            h("button", { class: "btn btn-petit", type: "button", disabled: !g.prospects.some((p) => p.tel) || null, onclick: () => nouvelleCampagne(g.prospects, g.nom) }, icone("telephone"), "Campagne")))));
+            h("button", { class: "btn btn-petit", type: "button", disabled: !g.prospects.some((p) => p.tel) || null, onclick: () => (estGerant() ? nouvelleCampagne(g.prospects, g.nom) : appelerSelection(g.prospects, g.nom)) }, icone("telephone"), estGerant() ? "Campagne" : "Appeler")))));
     });
     ajouter(v, [liste, h("div", { class: "actions" },
       h("button", { class: "btn btn-plein", type: "button", onclick: attribuerGroupes }, icone("coche"), "Attribuer ces secteurs"),
@@ -7661,8 +8239,8 @@ function ouvrirARelancer() {
 
 /* ---------- La semaine ---------- */
 function lundiDe(iso) { const j = jourSemaine(iso); return ajouterJours(iso, j === 0 ? -6 : 1 - j); }
-function semaineAgenda(v, c, date) {
-  const lundi = lundiDe(date), tous = etat.agenda.tous;
+function semaineAgenda(v, c, date, liste) {
+  const lundi = lundiDe(date), tous = etat.agenda.tous, visibles = new Set((liste || etat.equipe.commerciaux).map((x) => x.id));
   const jours = [0, 1, 2, 3, 4, 5].map((k) => ajouterJours(lundi, k)).filter((d, k) => k < 5 || etat.rdvs.some((r) => r.date === d && r.statut !== "annule"));
   v.appendChild(h("div", { class: "semaine-nav" },
     h("button", { class: "btn btn-rond", type: "button", "aria-label": "Semaine précédente", onclick: () => { etat.agenda.date = ajouterJours(lundi, -7); enregistrerReglages(); rendreAgenda(true); } }, icone("fleche")),
@@ -7670,7 +8248,7 @@ function semaineAgenda(v, c, date) {
     h("button", { class: "btn btn-rond", type: "button", "aria-label": "Semaine suivante", onclick: () => { etat.agenda.date = ajouterJours(lundi, 7); enregistrerReglages(); rendreAgenda(true); } }, icone("chevron"))));
   const grille = h("div", { class: "semaine" });
   jours.forEach((d) => {
-    const l = etat.rdvs.filter((r) => r.date === d && r.statut !== "annule" && (tous || r.commercial === c.id)).sort(triRdv);
+    const l = etat.rdvs.filter((r) => r.date === d && r.statut !== "annule" && (tous ? visibles.has(r.commercial) : r.commercial === c.id)).sort(triRdv);
     grille.appendChild(h("div", { class: "jour-semaine" + (d === aujourdhui() ? " aujourdhui" : "") },
       h("button", { class: "tete-jour", type: "button", onclick: () => { etat.agenda.date = d; etat.agenda.vue = "jour"; enregistrerReglages(); rendreAgenda(true); } },
         h("b", null, majuscule(jourTexte(d)).replace(/ \d{4}$/, "")), h("span", { class: "aide" }, l.length ? pluriel(l.filter((r) => r.type !== "occupe").length, "rendez-vous", "rendez-vous") : "libre")),
@@ -7901,15 +8479,31 @@ function debutPeriode(k) {
   const jour = ajouterJours(aujourdhui(), k === "jour" ? 0 : -(Number(k) - 1));
   return { iso: dateLocale(jour).toISOString(), jour };
 }
+// Ce que chacun voit : l'encadrement, toute l'équipe ; les IC et les téléprospecteurs, leurs propres chiffres
+// (leurs appels, les rendez-vous qu'ils ont pris, et ceux qu'ils ont reçus s'ils vont en rendez-vous).
+// L'encadrement voit son périmètre (toute la BU, une région, une équipe).
+function perimetrePilotage() {
+  if (estGerant()) {
+    const q = perimetreActuel();
+    if (q.tout) return null;
+    return { equipe: true, nomPerimetre: q.nom, commerciaux: new Set(etat.equipe.commerciaux.filter((c) => commercialDuPerimetre(c, q)).map((c) => c.id)),
+      appel: (a) => appelDuPerimetre(a, q), rdv: (r) => rdvDuPerimetre(r, q) };
+  }
+  const uid = monId(), nom = normaliser(monNom());
+  const commerciaux = new Set(etat.equipe.commerciaux.filter((c) => c.membre === uid || (!c.membre && nom && normaliser(c.nom) === nom)).map((c) => c.id));
+  return { uid, nom, commerciaux,
+    appel: (a) => (a.uid ? a.uid === uid : !!nom && normaliser(a.par || "") === nom),
+    rdv: (r) => commerciaux.has(r.commercial) || (!!nom && normaliser(r.prisPar || "") === nom) };
+}
 function chiffresPilotage(k) {
-  const d = debutPeriode(k), auj = aujourdhui();
+  const d = debutPeriode(k), auj = aujourdhui(), q = perimetrePilotage();
   const dans = (iso) => !d.iso || (iso || "") >= d.iso;
-  const appels = tousLesAppels((a) => !a.importe && dans(a.le));
-  const rdvs = etat.rdvs.filter((r) => r.type === "rdv" && r.source !== "outlook");
+  const appels = tousLesAppels((a) => !a.importe && dans(a.le) && (!q || q.appel(a)));
+  const rdvs = etat.rdvs.filter((r) => r.type === "rdv" && r.source !== "outlook" && (!q || q.rdv(r)));
   // Les rendez-vous que l'équipe a posés : au phoning ou à la main (pas ceux importés d'un fichier ou d'Outlook).
   const pris = rdvs.filter((r) => (r.source === "phoning" || r.source === "manuel" || (r.source === "exemple" && r.campagne)) && dans(r.creeLe));
-  const faits = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "fait" && (!d.jour || r.date >= d.jour) && r.date <= auj);
-  const ventes = etat.rdvs.filter((r) => r.resultat === "vendu" && dans(r.resultatLe || (r.date + "T12:00:00")));
+  const faits = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "fait" && (!d.jour || r.date >= d.jour) && r.date <= auj && (!q || q.rdv(r)));
+  const ventes = etat.rdvs.filter((r) => r.resultat === "vendu" && dans(r.resultatLe || (r.date + "T12:00:00")) && (!q || q.rdv(r)));
   const joints = appels.filter((a) => JOINTS.includes(a.issue)).length;
   // Les appelants : appels, joints, rendez-vous pris.
   const parAppelant = new Map();
@@ -7920,12 +8514,12 @@ function chiffresPilotage(k) {
   });
   const appelants = Array.from(parAppelant.values()).sort((a, b) => b.rdv - a.rdv || b.joints - a.joints || b.appels - a.appels);
   // Les commerciaux : à venir, faits, ventes, chiffre.
-  const commerciaux = etat.equipe.commerciaux.map((c) => {
+  const commerciaux = etat.equipe.commerciaux.filter((c) => !q || q.commerciaux.has(c.id)).map((c) => {
     const f = faits.filter((r) => r.commercial === c.id), v = ventes.filter((r) => r.commercial === c.id);
     return { c, avenir: rdvs.filter((r) => r.commercial === c.id && r.statut === "prevu" && r.date >= auj).length, pris: pris.filter((r) => r.commercial === c.id).length,
       faits: f.length, ventes: v.length, ca: v.reduce((s, r) => s + (Number(r.montant) || 0), 0), devis: etat.rdvs.filter((r) => r.commercial === c.id && r.resultat === "devis").length };
   }).filter((x) => x.avenir || x.pris || x.faits || x.ventes);
-  return { d, appels, joints, pris, faits, ventes, ca: ventes.reduce((s, r) => s + (Number(r.montant) || 0), 0), appelants, commerciaux };
+  return { d, appels, joints, pris, faits, ventes, ca: ventes.reduce((s, r) => s + (Number(r.montant) || 0), 0), appelants, commerciaux, perso: !!q && !q.equipe, nomPerimetre: q && q.nomPerimetre };
 }
 const fmtEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 function rendrePilotage() {
@@ -7934,7 +8528,11 @@ function rendrePilotage() {
   vider(v);
   const x = chiffresPilotage(pilotageUi.periode);
   ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Pilotage"),
-    h("p", { class: "aide" }, partage.espace ? "Toute l'activité de l'espace « " + partage.espace.nom + " », à jour en direct." : "L'activité enregistrée sur cet appareil. Avec l'espace d'équipe, celle de toute l'équipe.")));
+    h("p", { class: "aide" }, x.perso ? "Vos chiffres dans l'espace « " + partage.espace.nom + " », à jour en direct : vos appels, les rendez-vous que vous avez pris ou reçus."
+      : x.nomPerimetre ? "L'activité de « " + x.nomPerimetre + " », à jour en direct."
+        : partage.espace ? "Toute l'activité de l'espace « " + partage.espace.nom + " », à jour en direct." : "L'activité enregistrée sur cet appareil. Avec l'espace d'équipe, celle de toute l'équipe.")));
+  const choixPerimetre = selecteurPerimetre();
+  if (choixPerimetre) v.appendChild(choixPerimetre);
   v.appendChild(h("div", { class: "segments", role: "group", "aria-label": "Période" }, PERIODES.map(([k, t]) =>
     h("button", { type: "button", "aria-pressed": String(pilotageUi.periode === k), onclick: () => { pilotageUi.periode = k; rendrePilotage(); } }, t))));
   const taux = (a, b) => (b ? fmtPct.format(a / b) : "0 %");
@@ -8556,6 +9154,7 @@ function ouvrirMenu() {
   ajouter(m, [
     item("groupe", partage.espace ? "Espace d'équipe : " + partage.espace.nom : "Partager avec l'équipe", () => ouvrirEspace()),
     partage.espace ? item("horloge", "Activité de l'équipe", () => { montrerOnglet("phoning"); ouvrirActivite(); }) : null,
+    partage.espace ? item("groupe", "Organisation : régions, équipes, postes", () => ouvrirOrganisation()) : null,
     h("hr"),
     item("importer", "Importer des fichiers", () => $("#f-import").click()),
     item("exporter", "Exporter la sélection (Excel)", () => exporterSelection()),
@@ -8599,6 +9198,7 @@ function fermerMenu() {
 // Une liste annexe : des communes à travailler d'abord, ou des entreprises à ne pas appeler.
 async function listeAnnexe(type) {
   const prio = type === "prioritaires";
+  if (reserveEncadrement(prio ? "Les communes prioritaires" : "La liste d'exclusion")) return;
   const actuelle = etat[type];
   const choix = await dialogue(prio ? "Communes prioritaires" : "Liste d'exclusion",
     h("div", { style: { display: "grid", gap: "10px" } },
@@ -8672,13 +9272,13 @@ function ouvrirPalette() {
   const ul = h("ul", { role: "listbox" });
   let choix = [], i = 0;
   const actions = [
-    ["Lancer une campagne avec la sélection", "telephone", () => nouvelleCampagne()], ["Ajouter un rendez-vous", "calendrier", () => { montrerOnglet("agenda"); ouvrirPriseRdv(null, {}); }],
+    estGerant() ? ["Lancer une campagne avec la sélection", "telephone", () => nouvelleCampagne()] : ["Appeler la sélection", "telephone", () => appelerSelection()], ["Ajouter un rendez-vous", "calendrier", () => { montrerOnglet("agenda"); ouvrirPriseRdv(null, {}); }],
     ["Voir l'agenda", "calendrier", () => montrerOnglet("agenda")], ["Voir les campagnes", "telephone", () => montrerOnglet("phoning")],
     ["Importer des fichiers", "importer", () => $("#f-import").click()], ["Exporter la sélection", "exporter", () => exporterSelection()],
     ["Tracer un rayon", "rayon", () => carte.choisirOutil("rayon")], ["Zone en temps de route", "temps", () => carte.choisirOutil("temps")], ["Tracer au lasso", "lasso", () => carte.choisirOutil("lasso")],
     ["Effacer la zone", "croix", () => carte.effacerZone()], ["Découper en secteurs", "groupe", () => { montrerOnglet("prospects"); ouvrirSecteurs(); }],
     ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }],
-    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
+    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
   const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { v.hidden = true; }); };

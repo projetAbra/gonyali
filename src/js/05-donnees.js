@@ -317,7 +317,7 @@ function repartir(prospects, appelants, facon) {
 function creerCampagne(o) {
   const c = { id: nouvelId("c"), nom: o.nom, creeLe: new Date().toISOString(), objectif: o.objectif || 0, appelants: o.appelants.slice(), facon: o.facon,
     ids: o.prospects.map((p) => p.id), attribution: repartir(o.prospects, o.appelants, o.facon), description: o.description || "",
-    script: o.script || "", questions: o.questions || [], objectifAppels: o.objectifAppels || 0, creePar: monNom(), maj: new Date().toISOString() };
+    script: o.script || "", questions: o.questions || [], objectifAppels: o.objectifAppels || 0, creePar: monNom(), maj: new Date().toISOString(), equipe: o.equipe || "" };
   etat.campagnes.unshift(c);
   const avant = etat.equipe.appelants.length;
   o.appelants.forEach((a) => { if (!etat.equipe.appelants.includes(a)) etat.equipe.appelants.push(a); });

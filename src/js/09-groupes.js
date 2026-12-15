@@ -79,7 +79,7 @@ function construireSecteurs(v) {
           principales.length ? h("p", { class: "sous" }, "Autour de " + enListe(principales)) : null,
           h("div", { class: "actions" },
             h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.cadrer(g.prospects) }, icone("carte"), "Voir"),
-            h("button", { class: "btn btn-petit", type: "button", disabled: !g.prospects.some((p) => p.tel) || null, onclick: () => nouvelleCampagne(g.prospects, g.nom) }, icone("telephone"), "Campagne")))));
+            h("button", { class: "btn btn-petit", type: "button", disabled: !g.prospects.some((p) => p.tel) || null, onclick: () => (estGerant() ? nouvelleCampagne(g.prospects, g.nom) : appelerSelection(g.prospects, g.nom)) }, icone("telephone"), estGerant() ? "Campagne" : "Appeler")))));
     });
     ajouter(v, [liste, h("div", { class: "actions" },
       h("button", { class: "btn btn-plein", type: "button", onclick: attribuerGroupes }, icone("coche"), "Attribuer ces secteurs"),

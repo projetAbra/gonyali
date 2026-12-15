@@ -283,6 +283,7 @@ function ouvrirMenu() {
   ajouter(m, [
     item("groupe", partage.espace ? "Espace d'équipe : " + partage.espace.nom : "Partager avec l'équipe", () => ouvrirEspace()),
     partage.espace ? item("horloge", "Activité de l'équipe", () => { montrerOnglet("phoning"); ouvrirActivite(); }) : null,
+    partage.espace ? item("groupe", "Organisation : régions, équipes, postes", () => ouvrirOrganisation()) : null,
     h("hr"),
     item("importer", "Importer des fichiers", () => $("#f-import").click()),
     item("exporter", "Exporter la sélection (Excel)", () => exporterSelection()),
@@ -326,6 +327,7 @@ function fermerMenu() {
 // Une liste annexe : des communes à travailler d'abord, ou des entreprises à ne pas appeler.
 async function listeAnnexe(type) {
   const prio = type === "prioritaires";
+  if (reserveEncadrement(prio ? "Les communes prioritaires" : "La liste d'exclusion")) return;
   const actuelle = etat[type];
   const choix = await dialogue(prio ? "Communes prioritaires" : "Liste d'exclusion",
     h("div", { style: { display: "grid", gap: "10px" } },
@@ -399,13 +401,13 @@ function ouvrirPalette() {
   const ul = h("ul", { role: "listbox" });
   let choix = [], i = 0;
   const actions = [
-    ["Lancer une campagne avec la sélection", "telephone", () => nouvelleCampagne()], ["Ajouter un rendez-vous", "calendrier", () => { montrerOnglet("agenda"); ouvrirPriseRdv(null, {}); }],
+    estGerant() ? ["Lancer une campagne avec la sélection", "telephone", () => nouvelleCampagne()] : ["Appeler la sélection", "telephone", () => appelerSelection()], ["Ajouter un rendez-vous", "calendrier", () => { montrerOnglet("agenda"); ouvrirPriseRdv(null, {}); }],
     ["Voir l'agenda", "calendrier", () => montrerOnglet("agenda")], ["Voir les campagnes", "telephone", () => montrerOnglet("phoning")],
     ["Importer des fichiers", "importer", () => $("#f-import").click()], ["Exporter la sélection", "exporter", () => exporterSelection()],
     ["Tracer un rayon", "rayon", () => carte.choisirOutil("rayon")], ["Zone en temps de route", "temps", () => carte.choisirOutil("temps")], ["Tracer au lasso", "lasso", () => carte.choisirOutil("lasso")],
     ["Effacer la zone", "croix", () => carte.effacerZone()], ["Découper en secteurs", "groupe", () => { montrerOnglet("prospects"); ouvrirSecteurs(); }],
     ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }],
-    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
+    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
   const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { v.hidden = true; }); };

@@ -30,6 +30,11 @@ CLE = "sb_publishable_Ue_MD-gwNueyaila-orG8A_JjsI1Szp"
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
+POSTES = {"directeur_bu", "directeur_regional", "manager_commercial", "ic_terrain", "manager_vad", "ic_vad", "manager_tmk", "teleprospecteur"}
+GERANTS = {"directeur_bu", "directeur_regional", "manager_commercial", "manager_vad", "manager_tmk"}
+TYPES_ENCADREMENT = {"campagne", "equipe", "liste", "objectif", "territoire", "reglage"}
+
+
 class FauxSupabase:
     def __init__(self):
         self.users = {}       # email -> {id, mdp}
@@ -45,6 +50,7 @@ class FauxSupabase:
         self.refus_jeton = set()
         self.refus_passerelle = 0   # prochains appels refusés comme par une passerelle (403 sans code)
         self.lectures_ics = 0       # agendas publiés lus par le serveur
+        self.refus_encadrement = [] # objets d'encadrement refusés à un membre qui n'encadre pas
 
     # -- utilitaires
     def maintenant(self):
@@ -114,10 +120,10 @@ class FauxSupabase:
                 u = self.users[email] = {"id": str(uuid.uuid4()), "mdp": mdp}
             if a == "creer":
                 esp = str(uuid.uuid4())
-                self.espaces[esp] = {"nom": corps["nomEspace"], "code": "".join(ALPHABET[(i * 7 + 3) % 32] for i in range(12))}
-                self.membres[(esp, u["id"])] = {"nom": nom, "email": email, "role": "admin", "vu_le": maintenant_iso()}
+                self.espaces[esp] = {"nom": corps["nomEspace"], "code": "".join(ALPHABET[(i * 7 + 3) % 32] for i in range(12)), "regions": {}, "equipes": {}}
+                self.membres[(esp, u["id"])] = {"nom": nom, "email": email, "role": "admin", "poste": "directeur_bu", "poste_demande": None, "equipe": None, "regions": [], "vu_le": maintenant_iso()}
                 return 200, {"ok": True, "espace": {"id": esp, "nom": corps["nomEspace"], "code": self.espaces[esp]["code"]}}
-            self.membres.setdefault((esp, u["id"]), {"nom": nom, "email": email, "role": "membre", "vu_le": maintenant_iso()})
+            self.membres.setdefault((esp, u["id"]), {"nom": nom, "email": email, "role": "membre", "poste": None, "poste_demande": None, "equipe": None, "regions": [], "vu_le": maintenant_iso()})
             return 200, {"ok": True, "espace": {"id": esp, "nom": self.espaces[esp]["nom"], "deja": False}}
         if a == "ics":
             if not self.uid(entetes):
@@ -138,14 +144,21 @@ class FauxSupabase:
             self.journal.append(("refus", nom))
             return 403, {"message": "Forbidden"}
         if nom == "mes_espaces_liste":
-            return 200, [{"id": e, "nom": self.espaces[e]["nom"], "role": m["role"], "nom_membre": m["nom"]} for (e, u), m in self.membres.items() if u == uid]
+            return 200, [{"id": e, "nom": self.espaces[e]["nom"], "role": m["role"], "nom_membre": m["nom"], "poste": m.get("poste")} for (e, u), m in self.membres.items() if u == uid]
         esp = p.get("p_espace")
         m = self.membre(esp, uid)
         if nom == "infos_espace":
             if not m:
                 return 200, None
-            return 200, {"id": esp, "nom": self.espaces[esp]["nom"], "role": m["role"], "nom_membre": m["nom"], "code": self.espaces[esp]["code"] if m["role"] == "admin" else None,
-                         "membres": [{"id": u, "nom": x["nom"], "email": x["email"], "role": x["role"], "vu_le": x["vu_le"]} for (e, u), x in self.membres.items() if e == esp],
+            org = self.espaces[esp]
+            return 200, {"id": esp, "nom": org["nom"], "role": m["role"], "nom_membre": m["nom"], "poste": m.get("poste"), "poste_demande": m.get("poste_demande"),
+                         "equipe": m.get("equipe"), "regions": m.get("regions") or [],
+                         "code": org["code"] if m["role"] == "admin" or m.get("poste") in GERANTS else None,
+                         "membres": [{"id": u, "nom": x["nom"], "email": x["email"], "role": x["role"], "poste": x.get("poste"), "poste_demande": x.get("poste_demande"),
+                                      "equipe": x.get("equipe"), "regions": x.get("regions") or [], "vu_le": x["vu_le"]}
+                                     for (e, u), x in sorted(self.membres.items(), key=lambda kv: kv[1]["nom"]) if e == esp],
+                         "org_regions": sorted([{"id": i, "nom": n} for i, n in org["regions"].items()], key=lambda r: r["nom"]),
+                         "org_equipes": sorted([{"id": i, "nom": q["nom"], "region": q["region"]} for i, q in org["equipes"].items()], key=lambda q: q["nom"]),
                          "maintenant": self.maintenant()}
         if not m:
             return 403, {"code": "42501", "message": "Accès refusé à cet espace"}
@@ -153,9 +166,14 @@ class FauxSupabase:
         if nom == "envoyer":
             self.tx += 1
             plafond = self.maintenant() + 60000
+            refus = 0
             for o in p["p_objets"]:
                 assert isinstance(o["donnees"], dict) and isinstance(o["temps"], dict), o
                 assert set(o["temps"]) == set(o["donnees"]), ("champs sans temps", o)
+                if not self.peut_ecrire(esp, uid, o):
+                    refus += 1
+                    self.refus_encadrement.append((o["type"], o["cle"]))
+                    continue
                 cle = (esp, o["type"], o["cle"])
                 t = {k: min(self.ms(v), plafond) for k, v in o["temps"].items()}
                 x = self.objets.get(cle)
@@ -169,15 +187,112 @@ class FauxSupabase:
                 self.n += 1
                 x.update(par=uid, tx=self.tx, n=self.n)
             self.journal.append(("envoyer", uid, len(p["p_objets"])))
-            for s in list(self.sockets):
-                if s[1] == esp:
-                    try:
-                        s[0].send(json.dumps({"topic": s[2], "event": "postgres_changes", "ref": None,
-                                              "payload": {"ids": [1], "data": {"schema": "public", "table": "signaux", "type": "UPDATE", "commit_timestamp": maintenant_iso(),
-                                                                               "record": {"espace": esp, "nombre": len(p["p_objets"])}, "columns": [], "errors": None}}}))
-                    except Exception:
-                        self.sockets.remove(s)
-            return 200, {"n": len(p["p_objets"]), "maintenant": self.maintenant()}
+            self.signaler(esp, len(p["p_objets"]) - refus)
+            return 200, {"n": len(p["p_objets"]) - refus, "refuses": refus, "maintenant": self.maintenant()}
+        org = self.espaces[esp]
+        acteur = self.niveau(m)
+
+        def refuse(message="Ce n'est pas à votre niveau"):
+            return 403, {"code": "42501", "message": message}
+        if nom == "placer_membre":
+            cible, eq = self.membre(esp, p["p_utilisateur"]), p["p_equipe"]
+            if eq and eq not in org["equipes"]:
+                return 400, {"code": "P0002", "message": "Équipe inconnue"}
+            if acteur != "bu" and (not self.gere_membre(esp, uid, p["p_utilisateur"]) or (eq and not self.gere_equipe(esp, uid, eq))):
+                return refuse("Ce membre ne se place pas à votre niveau")
+            cible["equipe"] = eq
+            self.signaler_membre(esp, p["p_utilisateur"], uid)
+            return 200, None
+        if nom == "choisir_mon_equipe":
+            if p["p_equipe"] not in org["equipes"]:
+                return 400, {"code": "P0002", "message": "Équipe inconnue"}
+            if m.get("equipe") or acteur:
+                return refuse("Votre équipe se change avec votre encadrement")
+            m["equipe"] = p["p_equipe"]
+            self.signaler_membre(esp, uid, uid)
+            return 200, None
+        if nom in ("creer_region", "modifier_region", "supprimer_region", "regions_directeur"):
+            if acteur != "bu":
+                return refuse("Les régions se règlent avec la direction BU")
+            if nom == "creer_region":
+                rid = str(uuid.uuid4())
+                org["regions"][rid] = p["p_nom"].strip()
+                self.signaler_membre(esp, uid, uid)
+                return 200, rid
+            if nom == "modifier_region":
+                org["regions"][p["p_region"]] = p["p_nom"].strip()
+            elif nom == "supprimer_region":
+                del org["regions"][p["p_region"]]
+                for q in org["equipes"].values():
+                    if q["region"] == p["p_region"]:
+                        q["region"] = None
+                for (e, u), x in self.membres.items():
+                    if e == esp:
+                        x["regions"] = [r for r in x.get("regions") or [] if r != p["p_region"]]
+            else:
+                assert all(r in org["regions"] for r in p["p_regions"]), p
+                self.membre(esp, p["p_utilisateur"])["regions"] = sorted(set(p["p_regions"]))
+            self.signaler_membre(esp, uid, uid)
+            return 200, None
+        if nom == "creer_equipe":
+            reg = p["p_region"]
+            if not (acteur == "bu" or (acteur == "region" and reg and reg in (m.get("regions") or []))):
+                return refuse("Cette équipe ne se crée pas à votre niveau")
+            qid = str(uuid.uuid4())
+            org["equipes"][qid] = {"nom": p["p_nom"].strip(), "region": reg}
+            self.signaler_membre(esp, uid, uid)
+            return 200, qid
+        if nom == "modifier_equipe":
+            q = org["equipes"].get(p["p_equipe"])
+            if not q or not self.gere_equipe(esp, uid, p["p_equipe"]):
+                return refuse("Cette équipe ne se règle pas à votre niveau")
+            if p.get("p_nom"):
+                q["nom"] = p["p_nom"].strip()
+            if p.get("p_changer_region"):
+                reg = p.get("p_region")
+                if not (acteur == "bu" or (acteur == "region" and reg and reg in (m.get("regions") or []))):
+                    return refuse("Cette région ne se choisit pas à votre niveau")
+                q["region"] = reg
+            self.signaler_membre(esp, uid, uid)
+            return 200, None
+        if nom == "supprimer_equipe":
+            if not (acteur == "bu" or (acteur == "region" and self.gere_equipe(esp, uid, p["p_equipe"]))):
+                return refuse("Cette équipe ne se supprime pas à votre niveau")
+            del org["equipes"][p["p_equipe"]]
+            for (e, u), x in self.membres.items():
+                if e == esp and x.get("equipe") == p["p_equipe"]:
+                    x["equipe"] = None
+            self.signaler_membre(esp, uid, uid)
+            return 200, None
+        if nom == "retirer_membre":
+            if not (m["role"] == "admin" or (acteur in ("bu", "region") and self.gere_membre(esp, uid, p["p_utilisateur"]))):
+                return refuse("Seule la direction peut retirer ce membre de l'espace")
+            del self.membres[(esp, p["p_utilisateur"])]
+            return 200, None
+        if nom == "choisir_mon_poste":
+            v = p["p_poste"]
+            assert v in POSTES, v
+            if m["role"] == "admin" or (v not in GERANTS and m.get("poste") not in GERANTS):
+                m["poste"], m["poste_demande"] = v, None
+                r = "attribue"
+            elif v not in GERANTS:
+                return 403, {"code": "42501", "message": "Votre poste se change avec l'administrateur de l'espace"}
+            else:
+                m["poste_demande"] = v
+                r = "demande"
+            self.signaler_membre(esp, uid, uid)
+            return 200, r
+        if nom == "changer_poste":
+            v, cible = p["p_poste"], self.membre(esp, p["p_utilisateur"])
+            assert v is None or v in POSTES, v
+            if not cible:
+                return 400, {"code": "P0002", "message": "Ce membre ne fait pas partie de l'espace"}
+            if acteur != "bu" and (not self.gere_membre(esp, uid, p["p_utilisateur"]) or (acteur == "region" and v in ("directeur_bu", "directeur_regional"))
+                                   or (acteur == "equipe" and v in GERANTS)):
+                return refuse("Ce poste ne se règle pas à votre niveau")
+            cible["poste"], cible["poste_demande"] = v, None
+            self.signaler_membre(esp, p["p_utilisateur"], uid)
+            return 200, None
         if nom == "tirer":
             tx, n = int(p.get("p_tx") or 0), int(p.get("p_n") or 0)
             l = sorted(((k, x) for k, x in self.objets.items() if k[0] == esp and (x["tx"], x["n"]) > (tx, n)), key=lambda kx: (kx[1]["tx"], kx[1]["n"]))[: min(2000, p.get("p_limite") or 1000)]
@@ -189,6 +304,79 @@ class FauxSupabase:
             self.espaces[esp]["code"] = "NOUVEAUCODE2"
             return 200, "NOUVEAUCODE2"
         return 404, {"message": "fonction inconnue " + nom}
+
+    # -- l'organisation : qui gère quoi (comme le serveur)
+    @staticmethod
+    def niveau(m):
+        if m["role"] == "admin" or m.get("poste") == "directeur_bu":
+            return "bu"
+        if m.get("poste") == "directeur_regional":
+            return "region"
+        if m.get("poste") in ("manager_commercial", "manager_vad", "manager_tmk"):
+            return "equipe"
+        return ""
+
+    def gere_equipe(self, esp, uid, eq):
+        m = self.membre(esp, uid)
+        n = self.niveau(m) if m else None
+        if n == "bu":
+            return True
+        if not eq:
+            return False
+        q = self.espaces[esp]["equipes"].get(eq)
+        if n == "region":
+            return bool(q and q["region"] and q["region"] in (m.get("regions") or []))
+        return n == "equipe" and m.get("equipe") == eq
+
+    def gere_membre(self, esp, acteur, cible):
+        a, c = self.membre(esp, acteur), self.membre(esp, cible)
+        if not a or not c or acteur == cible:
+            return False
+        na, nc = self.niveau(a), self.niveau(c)
+        if na == "bu":
+            return True
+        if na == "region":
+            return nc not in ("bu", "region") and (not c.get("equipe") or self.gere_equipe(esp, acteur, c["equipe"]))
+        return na == "equipe" and nc == "" and (not c.get("equipe") or c["equipe"] == a.get("equipe"))
+
+    def peut_ecrire(self, esp, uid, o):
+        t, cle, d = o["type"], o["cle"], o["donnees"]
+        n = self.niveau(self.membre(esp, uid))
+        if t not in ("campagne", "equipe", "liste", "objectif", "territoire", "reglage", "vue"):
+            return True
+        if t == "liste":
+            return n == "bu"
+        if t == "equipe":
+            return n != ""
+        ancien = self.objets.get((esp, t, cle))
+        ancien = ancien["donnees"] if ancien else None
+        if t == "vue" and cle.startswith(uid + ":") and (d.get("portee") or "moi") == "moi" and (ancien is None or (ancien.get("portee") or "moi") == "moi"):
+            return True
+        if ancien is not None and not self.gere_equipe(esp, uid, ancien.get("equipe") or None):
+            return False
+        if ancien is None or "equipe" in d:
+            return self.gere_equipe(esp, uid, d.get("equipe") or None)
+        return True
+
+    def signaler(self, esp, n):
+        for s in list(self.sockets):
+            if s[1] == esp:
+                try:
+                    s[0].send(json.dumps({"topic": s[2], "event": "postgres_changes", "ref": None,
+                                          "payload": {"ids": [1], "data": {"schema": "public", "table": "signaux", "type": "UPDATE", "commit_timestamp": maintenant_iso(),
+                                                                           "record": {"espace": esp, "nombre": n}, "columns": [], "errors": None}}}))
+                except Exception:
+                    self.sockets.remove(s)
+
+    def signaler_membre(self, esp, cible, par):
+        self.tx += 1
+        self.n += 1
+        cle = (esp, "membre", cible)
+        x = self.objets.setdefault(cle, {"donnees": {}, "temps": {}})
+        x["donnees"]["le"] = maintenant_iso()
+        x["temps"]["le"] = self.maintenant()
+        x.update(par=par, tx=self.tx, n=self.n)
+        self.signaler(esp, 1)
 
     # -- la route HTTP
     def route(self, route):
@@ -313,13 +501,23 @@ def main():
         dlgb = b.locator("#dialogue")
         expect(dlgb.get_by_label(re.compile(r"Code d.invitation"))).to_have_value(re.compile(code[:4] + "-" + code[4:8]), timeout=10000)
         dlgb.get_by_label("Votre prénom").fill("Inès")
+        dlgb.locator(".actions .btn-plein").click()
+        expect(dlgb.locator(".erreur, .alerte.rouge, [role=alert]").filter(has_text="Choisissez votre poste")).to_be_visible()
+        dlgb.get_by_label("Votre poste").select_option("teleprospecteur")
         dlgb.get_by_label("E-mail").fill("ines@exemple.fr")
         dlgb.get_by_label("Mot de passe").fill("motdepasse-2")
         dlgb.locator(".actions .btn-plein").click()
         expect(b.locator("#app")).to_be_visible(timeout=15000)
         expect(b.locator("#compteur")).to_have_count(1)
         b.wait_for_function("() => document.querySelector('#v-prospects .grand-chiffre') && /68/.test(document.querySelector('#v-prospects').innerText)", timeout=15000)
-        print("Inès a rejoint l'espace et reçu les 68 prospects.")
+        uid_ines = faux.users["ines@exemple.fr"]["id"]
+        for _ in range(40):
+            if faux.membre(next(iter(faux.espaces)), uid_ines).get("poste") == "teleprospecteur":
+                break
+            b.wait_for_timeout(250)
+        assert faux.membre(next(iter(faux.espaces)), uid_ines)["poste"] == "teleprospecteur", faux.membre(next(iter(faux.espaces)), uid_ines)
+        assert faux.membre(next(iter(faux.espaces)), faux.users["serhat@exemple.fr"]["id"])["poste"] == "directeur_bu"
+        print("Inès a rejoint l'espace (téléprospectrice) et reçu les 68 prospects.")
 
         # 4. Serhat lance une campagne partagée pour Serhat et Inès : elle arrive chez Inès en direct.
         a.locator("#o-prospects").click()
@@ -563,6 +761,33 @@ def main():
         assert re.match(r"Espace d.équipe", a.locator("#b-equipe").get_attribute("aria-label") or ""), a.locator("#b-equipe").get_attribute("aria-label")
         assert a.locator(".toast", has_text="ne faites plus partie").count() == 0
         print("Refus passager : personne ne sort de l'espace, le changement repart.")
+
+        # 17 ter. Les postes : une téléprospectrice appelle sans lancer de campagne et voit ses chiffres ;
+        # promue manager TMK par Serhat, son téléphone suit aussitôt.
+        if b.locator("#sous-vue").is_visible():
+            b.locator("#sous-vue").get_by_role("button", name="Retour").click()
+        b.locator("#o-phoning").click()
+        vph = b.locator("#v-phoning")
+        expect(vph.get_by_role("button", name=re.compile(r"Appeler ma sélection"))).to_be_visible()
+        expect(vph.get_by_role("button", name="Nouvelle campagne")).to_have_count(0)
+        expect(vph).to_contain_text(re.compile(r"lancées par l.encadrement"))
+        b.locator("#o-pilotage").click()
+        expect(b.locator("#v-pilotage")).to_contain_text("Vos chiffres")
+        a.locator("#b-equipe").click()
+        dlg.get_by_role("button", name=re.compile(r"Régions, équipes et postes")).click()
+        sva = a.locator("#sous-vue")
+        expect(sva.get_by_role("heading", name="Organisation")).to_be_visible()
+        poste_ines = sva.get_by_label("Poste de Inès")
+        expect(poste_ines).to_have_value("teleprospecteur")
+        poste_ines.select_option("manager_tmk")
+        expect(a.get_by_text(re.compile(r"Inès\s:\sManager TMK"))).to_be_visible(timeout=10000)
+        assert faux.membre(next(iter(faux.espaces)), uid_ines)["poste"] == "manager_tmk"
+        sva.get_by_role("button", name="Retour").click()
+        expect(b.get_by_text(re.compile(r"Votre poste\s:\sManager TMK"))).to_be_visible(timeout=15000)
+        b.locator("#o-phoning").click()
+        expect(vph).to_contain_text(re.compile(r"pas encore dans une équipe"), timeout=10000)
+        assert not faux.refus_encadrement, faux.refus_encadrement
+        print("Postes : appels sans campagne, chiffres personnels, promotion suivie en direct.")
 
         # 18. Inès se déconnecte : l'appareil est vidé, l'espace garde tout.
         b.locator("#b-equipe").click()

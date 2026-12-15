@@ -3153,7 +3153,7 @@ const etat = {
   agenda: { commercial: "", date: "" }
 };
 function filtresVides() {
-  return { texte: "", age: null, niveau: "", coord: "", statuts: [], sections: [], effectifs: [], departements: [], communes: [], tranches: [], prioritaires: false, masquer: true, groupe: "", rappels: false, campagne: "" };
+  return { texte: "", age: null, niveau: "", coord: "", statuts: [], sections: [], effectifs: [], departements: [], communes: [], tranches: [], prioritaires: false, masquer: true, groupe: "", rappels: false, campagne: "", responsable: "" };
 }
 etat.filtres = filtresVides();
 const ecouteurs = new Set();
@@ -3244,6 +3244,7 @@ function passe(p) {
   if (f.tranches.length && !f.tranches.includes(p.tempsRoute || "")) return false;
   if (f.prioritaires && !p.prioritaire) return false;
   if (f.groupe && (e.groupe || "") !== f.groupe) return false;
+  if (f.responsable && (f.responsable === "moi" ? (e.responsable || "") !== monId() : f.responsable === "aucun" ? !!e.responsable : (e.responsable || "") !== f.responsable)) return false;
   if (f.campagne) { const c = campagneDe(f.campagne); if (!c || !ensembleCampagne(c).has(p.id)) return false; }
   if (f.texte) { const mots = normaliser(f.texte).split(" "); if (!mots.every((m) => p.cherche.includes(m))) return false; }
   if (etat.zone && !dansZone(p)) return false;
@@ -3652,7 +3653,7 @@ const SERVEUR = { url: "https://qgpqykgwaonlstkegmly.supabase.co", cle: "sb_publ
 const ADRESSE_PUBLIQUE = "https://projetabra.github.io/gonyali/";
 const CHAMPS_PROSPECT = ["nom", "enseigne", "siren", "siret", "tel", "mail", "site", "source", "creation", "activite", "naf", "effectif", "dirigeant", "qualite",
   "adresse", "cp", "ville", "insee", "lat", "lon", "geo", "geoEchec", "adresseEchec", "etab", "signes", "tempsRoute", "origines", "telManuel", "mailManuel", "contact", "telFaux"];
-const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "maj"];
+const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "responsable", "maj"];
 const DUREE_VERROU = 180000;   // une entreprise reste réservée trois minutes, prolongées tant que sa fiche d'appel est ouverte
 
 const partage = {
@@ -3822,6 +3823,7 @@ function valeursLocales(type, cle) {
     case "journee": { const j = etat.journees[cle] || {}; return { depart: j.depart || null, retour: j.retour || null }; }
     case "import": { const i = etat.imports.find((x) => x.id === cle); return i ? Object.assign({}, i) : null; }
     case "liste": return cle === "prioritaires" || cle === "exclusions" ? { valeur: etat[cle] || null } : null;
+    case "vue": { const v = vueDeCle(cle); return v ? copieProfonde(v) : null; }
     case "verrou": return partage.verrous.get(cle) || null;
     case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
@@ -4191,6 +4193,18 @@ const APPLIQUER = {
   },
   // Un membre qui arrive ou change de prénom : la liste des membres se met à jour.
   membre() { actualiserMembresBientot(); },
+  // Une vue enregistrée : la sienne sur un autre appareil, ou une vue partagée par l'encadrement.
+  vue(cle, d, supprime) {
+    const i = vuesEnregistrees.findIndex((v) => cleVue(v) === cle);
+    if (supprime) { if (i >= 0) vuesEnregistrees.splice(i, 1); }
+    else {
+      const v = i >= 0 ? vuesEnregistrees[i] : { id: cle.split(":").pop(), nom: "Vue", portee: "moi", equipe: "", par: "", filtres: {} };
+      Object.keys(d).forEach((k) => { if (d[k] !== null) v[k] = d[k]; });
+      if (i < 0) vuesEnregistrees.push(v);
+    }
+    enregistrerVues();
+    recepteur.vues = true;
+  },
   // Un agenda Outlook publié vient d'être lu par un membre : les autres en reçoivent les rendez-vous sans le relire.
   agenda(cle, d, supprime) {
     if (supprime) { partage.agendas.delete(cle); return; }
@@ -4238,6 +4252,7 @@ function apresReception() {
   if (r.prospects || r.positions) recalculer("placement");
   if (r.etats || r.fiches || r.verrous || r.listes) recalculer("etat");
   if (r.campagnes) recalculer("campagnes");
+  if (r.vues) recalculer("vues");
   if (r.agenda || r.equipe) { recalculer("agenda"); placerRdvs(); }
   if (typeof rafraichirAppels === "function") rafraichirAppels(r);
   indiquerPartage();
@@ -5213,6 +5228,7 @@ const carte = {
   recolorer() {
     for (const [id, mk] of this.points) { const p = etat.parId.get(id); if (p) mk.setStyle(this.style(p)); }
     this.legende();
+    if (affichage.pret) affichage.maj();
   },
   attenuer(oui) {
     if (this.attenue === !!oui) return;
@@ -5282,6 +5298,7 @@ const carte = {
     reglageZone();
   },
   clic(e) {
+    if (!this.outil && affichage.clic(e)) return;
     if (this.outil === "point" && this.surClic) { const fn = this.surClic; this.surClic = null; this.choisirOutil(""); fn(e.latlng); return; }
     if (this.outil === "rayon") { this.zoneRayon([e.latlng.lat, e.latlng.lng], etat.zone && etat.zone.type === "rayon" ? etat.zone.km : 10); this.choisirOutil(""); }
     else if (this.outil === "temps") { this.zoneTemps([e.latlng.lat, e.latlng.lng], etat.zone && etat.zone.type === "temps" ? etat.zone.minutes : 20); this.choisirOutil(""); }
@@ -5446,7 +5463,7 @@ const carte = {
     vider(l);
     const choix = h("select", { "aria-label": "Couleur des points", onchange: (e) => { etat.couleur = e.target.value; this.recolorer(); enregistrerTout(); } },
       [["statut", "Statut"], ["priorite", "Priorité"], ["age", "Ancienneté"], ["groupe", "Secteur"]].map(([v, t]) => h("option", { value: v, selected: etat.couleur === v ? "selected" : null }, t)));
-    ajouter(l, [h("span", null, "Couleur", choix)]);
+    ajouter(l, [h("span", null, affichage.mode === "bulles" ? "Anneau des bulles" : "Couleur", choix)]);
     const c = this.couleurs;
     let items = [];
     if (etat.couleur === "age") items = [[c.vert, "moins de 3 mois"], [c.cyan, "3 à 6 mois"], [c.bleu, "6 à 12 mois"], [c.indigo, "1 à 2 ans"], [c.gris, "plus ancien"]];
@@ -5522,12 +5539,13 @@ const creations = {
     this.enregistrer();
     if (!this.actif) {
       if (this.couche) { this.couche.remove(); this.couche = null; }
+      if (affichage.pret) affichage.maj();
       this.majPanneau();
       return;
     }
     if (!this.couche) this.couche = new CoucheCreations().addTo(carte.map);
     if (!this.index && this.etat !== "chargement") await this.chargerIndex();
-    this.dessiner();
+    if (affichage.pret) affichage.maj(); else this.dessiner();
   },
 
   async chargerIndex() {
@@ -5576,6 +5594,8 @@ const creations = {
     if (f.nouvelles) return f.ecartees && f.domiciliees ? s.nva : s.nv;
     return s.n - (f.ecartees ? 0 : s.hc) - (f.domiciliees ? 0 : s.dm);
   },
+  // Ce que la vue montrerait avec les réglages : de quoi choisir entre points et bulles.
+  estimer(b) { return this.index ? this.feuillesDans(b).reduce((s, t) => s + this.combien(t), 0) : 0; },
   feuillesDans(b) {
     const s = b.getSouth(), n = b.getNorth(), o = b.getWest(), e = b.getEast();
     return this.feuilles.filter((t) => t.nord >= s && t.sud <= n && t.est >= o && t.ouest <= e);
@@ -5597,7 +5617,9 @@ const creations = {
     const vue = m.getBounds().pad(.15);
     const visibles = this.feuillesDans(vue);
     const total = visibles.reduce((s, t) => s + this.combien(t), 0);
-    this.mode = z < CREA_ZOOM_DEPS ? "deps" : z >= CREA_ZOOM_POINTS || total <= CREA_POINTS_MAX ? "points" : "bulles";
+    // La même règle que les prospects : de loin des bulles (par département tout en haut), de près des points.
+    this.mode = z < CREA_ZOOM_DEPS ? "deps" : affichage.pret ? (affichage.mode === "points" ? "points" : "bulles")
+      : z >= CREA_ZOOM_POINTS || total <= CREA_POINTS_MAX ? "points" : "bulles";
     this.estimation = total;
     if (this.mode === "points") this.charger(visibles.map((t) => t.cle));
     this.couche.peindre();
@@ -5719,7 +5741,7 @@ const CoucheCreations = L.Layer.extend({
   onAdd(map) {
     if (!map.getPane("creations")) { const p = map.createPane("creations"); p.style.zIndex = 350; p.style.pointerEvents = "none"; }
     this._canevas = L.DomUtil.create("canvas", "couche-creations", map.getPane("creations"));
-    this._redessiner = () => { cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => creations.dessiner()); };
+    this._redessiner = () => { if (affichage.pret) return; cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => creations.dessiner()); };
     this._cacher = () => { this._canevas.style.opacity = "0"; };
     map.on("moveend zoomend resize", this._redessiner);
     map.on("move", this._suivre = () => { cancelAnimationFrame(this._rp); this._rp = requestAnimationFrame(() => this.peindre()); });
@@ -5786,6 +5808,18 @@ const CoucheCreations = L.Layer.extend({
       else if (voisine.boite) voisine.boite.extend([g.lat, g.lon]);
       voisine.fusion = true;
     });
+    const prospects = affichage.pret && affichage.mode === "bulles" ? affichage.aLEcran() : [];
+    const avecBadge = !creations.filtres.nouvelles;
+    placees.forEach((g) => {
+      prospects.forEach((q) => {
+        // Assez loin pour que la pastille des nouvelles (en haut à droite) ne touche pas la bulle des prospects.
+        const dx = g.x - q.x, dy = g.y - q.y, d = Math.hypot(dx, dy), min = g.r + q.r + 6 + (avecBadge && g.nv ? 16 : 0);
+        if (d >= min) return;
+        const ux = d > .5 ? dx / d : .7071, uy = d > .5 ? dy / d : -.7071;
+        g.x = q.x + ux * min; g.y = q.y + uy * min;
+        if (ux < 0) g.badgeGauche = true;   // la pastille passe du côté opposé à la bulle des prospects
+      });
+    });
     placees.sort((a, b) => a.n - b.n).forEach((g) => {
       const p = { x: g.x, y: g.y };
       if (p.x < -60 || p.y < -60 || p.x > taille.x + 60 || p.y > taille.y + 60) return;
@@ -5795,7 +5829,7 @@ const CoucheCreations = L.Layer.extend({
       ctx.lineWidth = 2; ctx.strokeStyle = coul.violet; ctx.stroke();
       ctx.fillStyle = coul.texte; ctx.fillText(t, p.x, p.y + .5);
       if (g.nv && !creations.filtres.nouvelles) {
-        const tv = court(g.nv), l = ctx.measureText(tv).width + 22, x = p.x + r * .55, y = p.y - r * .78;
+        const tv = court(g.nv), l = ctx.measureText(tv).width + 22, x = g.badgeGauche ? p.x - r * .55 - l + 8 : p.x + r * .55, y = p.y - r * .78;
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - 4, y - 9, l, 18, 9) : ctx.rect(x - 4, y - 9, l, 18);
         ctx.fillStyle = coul.orange; ctx.fill();
         etincelle(ctx, x + 6, y, 5.5, coul.plein, null);
@@ -6021,6 +6055,158 @@ function construireCreation(el, x) {
       lien("https://www.google.com/maps/dir/?api=1&destination=" + x.lat + "," + x.lon, "Y aller"))
   ]);
 }
+
+
+/* L'affichage de la carte : une seule règle pour les prospects et pour les créations récentes.
+   De loin, ou là où il y a trop à lire, tout se regroupe en bulles ; de près, tout redevient des points, au même zoom
+   pour les deux. L'anneau d'une bulle de prospects montre la part de chaque couleur de la légende (statut, âge, priorité
+   ou secteur). Les bulles des créations s'écartent de celles des prospects au lieu de passer dessous. */
+
+const AFF_ZOOM_POINTS = 12;       // à partir de ce zoom, toujours des points
+const AFF_ZOOM_BULLES = 8;        // en dessous, toujours des bulles
+const AFF_SEUIL_POINTS = 2500;    // entre les deux : des points tant que la vue en montre moins, prospects et créations ensemble
+const AFF_PAS = 84;               // la maille du regroupement, en pixels
+
+const affichage = {
+  mode: "points", bulles: [], couche: null, pret: false,
+
+  preparer() {
+    if (this.pret || !carte.map) return;
+    this.pret = true;
+    this.couche = new CoucheBulles().addTo(carte.map);
+    carte.map.on("moveend zoomend resize", () => this.maj());
+    quandChange((r) => { if (r.has("filtres") || r.has("zone") || r.has("import") || r.has("placement") || r.has("etat") || r.has("ouverture") || r.has("campagnes")) this.maj(); });
+    this.appliquer();
+  },
+  maj() { cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => this.appliquer()); },
+
+  // Points ou bulles : de près des points, de loin des bulles, et entre les deux selon ce que la vue contient.
+  decider() {
+    const m = carte.map, z = m.getZoom();
+    if (z >= AFF_ZOOM_POINTS) return "points";
+    if (z < AFF_ZOOM_BULLES) return "bulles";
+    const b = m.getBounds();
+    let n = 0;
+    for (const p of etat.selection) {
+      if (p.lat !== null && b.contains([p.lat, p.lon]) && ++n > AFF_SEUIL_POINTS) return "bulles";
+    }
+    if (creations.actif && creations.index) n += creations.estimer(b);
+    return n > AFF_SEUIL_POINTS ? "bulles" : "points";
+  },
+  appliquer() {
+    if (!carte.map || !this.couche) return;
+    const mode = this.decider();
+    if (mode !== this.mode) {
+      this.mode = mode;
+      if (mode === "bulles") carte.map.removeLayer(carte.couchePoints);
+      else carte.couchePoints.addTo(carte.map);
+      carte.legende();
+    }
+    this.calculer();
+    this.couche.peindre();
+    if (creations.couche) creations.dessiner();
+  },
+
+  // Les bulles des prospects : une maille de la vue, puis les bulles qui se touchent n'en font qu'une.
+  calculer() {
+    this.bulles = [];
+    if (this.mode !== "bulles") return;
+    const m = carte.map, b = m.getBounds().pad(.25), cases = new Map();
+    for (const p of etat.selection) {
+      if (p.lat === null || !b.contains([p.lat, p.lon])) continue;
+      const pt = m.latLngToContainerPoint([p.lat, p.lon]), k = Math.floor(pt.x / AFF_PAS) + ":" + Math.floor(pt.y / AFF_PAS);
+      let g = cases.get(k);
+      if (!g) cases.set(k, g = { x: 0, y: 0, n: 0, parts: new Map(), sud: 90, nord: -90, ouest: 180, est: -180 });
+      g.x += pt.x; g.y += pt.y; g.n++;
+      const c = carte.couleurDe(p);
+      g.parts.set(c, (g.parts.get(c) || 0) + 1);
+      g.sud = Math.min(g.sud, p.lat); g.nord = Math.max(g.nord, p.lat); g.ouest = Math.min(g.ouest, p.lon); g.est = Math.max(g.est, p.lon);
+    }
+    const placees = [];
+    Array.from(cases.values()).map((g) => Object.assign(g, { x: g.x / g.n, y: g.y / g.n, r: rayonBulle(g.n) })).sort((a, c) => c.n - a.n).forEach((g) => {
+      const v = placees.find((q) => (q.x - g.x) ** 2 + (q.y - g.y) ** 2 < ((q.r + g.r) * .92) ** 2);
+      if (!v) { placees.push(g); return; }
+      v.x = (v.x * v.n + g.x * g.n) / (v.n + g.n); v.y = (v.y * v.n + g.y * g.n) / (v.n + g.n); v.n += g.n; v.r = rayonBulle(v.n);
+      g.parts.forEach((n, c) => v.parts.set(c, (v.parts.get(c) || 0) + n));
+      v.sud = Math.min(v.sud, g.sud); v.nord = Math.max(v.nord, g.nord); v.ouest = Math.min(v.ouest, g.ouest); v.est = Math.max(v.est, g.est);
+    });
+    // Le centre en coordonnées : la bulle suit la carte quand on la fait glisser.
+    this.bulles = placees.map((g) => ({ centre: m.containerPointToLatLng([g.x, g.y]), r: g.r, n: g.n, parts: Array.from(g.parts.entries()).sort((a, c) => c[1] - a[1]),
+      boite: L.latLngBounds([g.sud, g.ouest], [g.nord, g.est]) }));
+  },
+  // Les bulles des prospects telles qu'elles sont à l'écran, pour que celles des créations s'en écartent.
+  aLEcran() {
+    const m = carte.map;
+    return this.bulles.map((g) => { const p = m.latLngToContainerPoint(g.centre); return { x: p.x, y: p.y, r: g.r }; });
+  },
+  clic(e) {
+    if (this.mode !== "bulles" || carte.outil) return false;
+    const m = carte.map, p = m.latLngToContainerPoint(e.latlng);
+    const g = this.bulles.find((x) => { const c = m.latLngToContainerPoint(x.centre); return (c.x - p.x) ** 2 + (c.y - p.y) ** 2 <= (x.r + 4) ** 2; });
+    if (!g) return false;
+    const vide = g.boite.getNorth() - g.boite.getSouth() < 1e-4 && g.boite.getEast() - g.boite.getWest() < 1e-4;
+    if (vide) m.flyTo(g.centre, Math.min(AFF_ZOOM_POINTS, m.getZoom() + 3), { duration: REDUIT ? 0 : .6 });
+    else m.flyToBounds(g.boite.pad(.15), Object.assign({ duration: REDUIT ? 0 : .7, maxZoom: AFF_ZOOM_POINTS + 1 }, carte.marges()));
+    return true;
+  }
+};
+// La taille d'une bulle : elle grandit avec le nombre, sans jamais masquer la carte.
+function rayonBulle(n) { return Math.max(TACTILE ? 17 : 15, Math.min(36, 11 + 6.7 * Math.log10(n + 1) + (court(n).length > 3 ? 2 : 0))); }
+
+/* ---------- Le calque des bulles de prospects : un canevas au-dessus des créations ---------- */
+const CoucheBulles = L.Layer.extend({
+  onAdd(map) {
+    if (!map.getPane("bulles")) { const p = map.createPane("bulles"); p.style.zIndex = 370; p.style.pointerEvents = "none"; }
+    this._canevas = L.DomUtil.create("canvas", "couche-bulles", map.getPane("bulles"));
+    this._suivre = () => { cancelAnimationFrame(this._rp); this._rp = requestAnimationFrame(() => this.peindre()); };
+    this._cacher = () => { this._canevas.style.opacity = "0"; };
+    map.on("move", this._suivre);
+    map.on("zoomstart", this._cacher);
+    this.peindre();
+  },
+  onRemove(map) {
+    map.off("move", this._suivre);
+    map.off("zoomstart", this._cacher);
+    L.DomUtil.remove(this._canevas);
+  },
+  peindre() {
+    const m = this._map;
+    if (!m) return;
+    const cv = this._canevas, taille = m.getSize(), r = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(taille.x * r) || cv.height !== Math.round(taille.y * r)) {
+      cv.width = Math.round(taille.x * r); cv.height = Math.round(taille.y * r);
+      cv.style.width = taille.x + "px"; cv.style.height = taille.y + "px";
+    }
+    L.DomUtil.setPosition(cv, m.containerPointToLayerPoint([0, 0]));
+    cv.style.opacity = "1";
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+    ctx.clearRect(0, 0, taille.x, taille.y);
+    if (affichage.mode !== "bulles" || !affichage.bulles.length) return;
+    const cs = getComputedStyle(document.documentElement), v = (n, d) => cs.getPropertyValue(n).trim() || d;
+    const plein = v("--plein", "#fff"), texte = v("--texte", "#1d1d1f"), attenue = carte.attenue;
+    ctx.font = "600 12.5px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    affichage.bulles.slice().sort((a, b) => a.n - b.n).forEach((g) => {
+      const p = m.latLngToContainerPoint(g.centre);
+      if (p.x < -60 || p.y < -60 || p.x > taille.x + 60 || p.y > taille.y + 60) return;
+      ctx.globalAlpha = attenue ? .45 : 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, g.r, 0, 2 * Math.PI);
+      ctx.fillStyle = plein; ctx.fill();
+      // L'anneau : la part de chaque couleur de la légende, en partant du haut.
+      let a = -Math.PI / 2;
+      const ecart = g.parts.length > 1 ? .04 : 0;
+      g.parts.forEach(([c, n]) => {
+        const da = 2 * Math.PI * n / g.n;
+        ctx.beginPath(); ctx.arc(p.x, p.y, g.r - 2, a + ecart / 2, a + Math.max(ecart, da - ecart / 2));
+        ctx.lineWidth = 4; ctx.lineCap = "butt"; ctx.strokeStyle = c; ctx.stroke();
+        a += da;
+      });
+      ctx.fillStyle = texte; ctx.fillText(court(g.n), p.x, p.y + .5);
+      ctx.globalAlpha = 1;
+    });
+  }
+});
 
 
 /* Le panneau : les trois espaces (Prospects, Phoning, Agenda), les sous-vues, et l'espace Prospects :
@@ -6482,6 +6668,368 @@ function preparerRechercheLieu() {
   });
   form.addEventListener("submit", (e) => { e.preventDefault(); const b = $("button", liste); if (b) b.click(); });
   document.addEventListener("click", (e) => { if (!form.contains(e.target)) fermer(); });
+}
+
+
+/* Les prospects, au-delà de la liste : l'attribution à un membre, la vue tableau (colonnes au choix, tri, sélection multiple,
+   actions en lot), les vues enregistrées et partagées, et la recherche en langage courant de la palette (Ctrl K). */
+
+const DEPARTEMENTS = { "01": "Ain", "02": "Aisne", "03": "Allier", "04": "Alpes-de-Haute-Provence", "05": "Hautes-Alpes", "06": "Alpes-Maritimes", "07": "Ardèche",
+  "08": "Ardennes", "09": "Ariège", "10": "Aube", "11": "Aude", "12": "Aveyron", "13": "Bouches-du-Rhône", "14": "Calvados", "15": "Cantal", "16": "Charente",
+  "17": "Charente-Maritime", "18": "Cher", "19": "Corrèze", "2A": "Corse-du-Sud", "2B": "Haute-Corse", "21": "Côte-d'Or", "22": "Côtes-d'Armor", "23": "Creuse",
+  "24": "Dordogne", "25": "Doubs", "26": "Drôme", "27": "Eure", "28": "Eure-et-Loir", "29": "Finistère", "30": "Gard", "31": "Haute-Garonne", "32": "Gers",
+  "33": "Gironde", "34": "Hérault", "35": "Ille-et-Vilaine", "36": "Indre", "37": "Indre-et-Loire", "38": "Isère", "39": "Jura", "40": "Landes", "41": "Loir-et-Cher",
+  "42": "Loire", "43": "Haute-Loire", "44": "Loire-Atlantique", "45": "Loiret", "46": "Lot", "47": "Lot-et-Garonne", "48": "Lozère", "49": "Maine-et-Loire",
+  "50": "Manche", "51": "Marne", "52": "Haute-Marne", "53": "Mayenne", "54": "Meurthe-et-Moselle", "55": "Meuse", "56": "Morbihan", "57": "Moselle", "58": "Nièvre",
+  "59": "Nord", "60": "Oise", "61": "Orne", "62": "Pas-de-Calais", "63": "Puy-de-Dôme", "64": "Pyrénées-Atlantiques", "65": "Hautes-Pyrénées",
+  "66": "Pyrénées-Orientales", "67": "Bas-Rhin", "68": "Haut-Rhin", "69": "Rhône", "70": "Haute-Saône", "71": "Saône-et-Loire", "72": "Sarthe", "73": "Savoie",
+  "74": "Haute-Savoie", "75": "Paris", "76": "Seine-Maritime", "77": "Seine-et-Marne", "78": "Yvelines", "79": "Deux-Sèvres", "80": "Somme", "81": "Tarn",
+  "82": "Tarn-et-Garonne", "83": "Var", "84": "Vaucluse", "85": "Vendée", "86": "Vienne", "87": "Haute-Vienne", "88": "Vosges", "89": "Yonne",
+  "90": "Territoire de Belfort", "91": "Essonne", "92": "Hauts-de-Seine", "93": "Seine-Saint-Denis", "94": "Val-de-Marne", "95": "Val-d'Oise",
+  "971": "Guadeloupe", "972": "Martinique", "973": "Guyane", "974": "La Réunion", "976": "Mayotte" };
+function nomDepartement(code) { return DEPARTEMENTS[code] ? DEPARTEMENTS[code] + " (" + code + ")" : code; }
+
+/* ---------- L'attribution d'un prospect à un membre ---------- */
+function responsableDe(p) { return etatDe(p).responsable || ""; }
+function nomResponsable(id) { if (!id) return ""; const m = membreDe(id); return m ? m.nom : "Ancien membre"; }
+// À qui l'on peut attribuer : soi-même et les membres qu'on gère (la direction BU, tout le monde).
+function attribuables() {
+  if (!partageActif() || !estGerant()) return [];
+  return partage.membres.filter((m) => m.id === monId() || monNiveau() === "bu" || gereMembre(m))
+    .sort((a, b) => String(a.nom).localeCompare(String(b.nom), "fr"));
+}
+function attribuer(liste, uid) {
+  liste.forEach((p) => { if (responsableDe(p) !== (uid || "")) changerEtat(p, { responsable: uid || "" }); });
+  toast(uid ? pluriel(liste.length, "prospect attribué", "prospects attribués") + " à " + nomResponsable(uid) + "." : pluriel(liste.length, "prospect", "prospects") + " sans attribution.");
+}
+
+/* ---------- La vue tableau (ordinateur) ---------- */
+function dernierAppel(p) { const l = etatDe(p).appels || []; return l.length ? l[l.length - 1] : null; }
+const COLONNES_TABLEAU = [
+  { k: "nom", t: "Entreprise", v: (p) => nomAffiche(p), tri: (p) => normaliser(nomAffiche(p)), fixe: true },
+  { k: "activite", t: "Activité", v: (p) => p.activite || (p.naf ? "NAF " + p.naf : ""), tri: (p) => normaliser(p.activite) },
+  { k: "ville", t: "Ville", v: (p) => [p.cp, p.ville].filter(Boolean).join(" "), tri: (p) => normaliser(p.ville) },
+  { k: "creation", t: "Créée le", v: (p) => (p.creation ? dateTexte(p.creation) : ""), tri: (p) => p.creation || "" },
+  { k: "tel", t: "Téléphone", v: (p) => p.tel || "", tri: (p) => (p.tel ? 0 : 1) },
+  { k: "statut", t: "Statut", v: (p) => statutDe(etatDe(p).statut).nom, tri: (p) => STATUTS.findIndex((s) => s.code === (etatDe(p).statut || "")), rendu: (p) => (etatDe(p).statut ? pastilleStatut(etatDe(p).statut) : h("span", { class: "aide" }, "À appeler")) },
+  { k: "priorite", t: "Priorité", v: (p) => String(p.score), tri: (p) => -p.score, rendu: (p) => barresPriorite(p) },
+  { k: "responsable", t: "Attribué à", v: (p) => nomResponsable(responsableDe(p)), tri: (p) => normaliser(nomResponsable(responsableDe(p)) || "~"), equipe: true },
+  { k: "dernier", t: "Dernier appel", v: (p) => { const a = dernierAppel(p); return a ? dateTexte(a.le.slice(0, 10)) + (a.par ? ", " + a.par : "") : ""; }, tri: (p) => { const a = dernierAppel(p); return a ? "~" + (9e15 - Date.parse(a.le)) : "~~"; } },
+  { k: "campagne", t: "Campagne", v: (p) => { const c = campagneDuProspect(p); return c ? c.nom : ""; } },
+  { k: "effectif", t: "Effectif", v: (p) => p.effectif || "" },
+  { k: "dirigeant", t: "Dirigeant", v: (p) => p.dirigeant || "" },
+  { k: "mail", t: "E-mail", v: (p) => p.mail || "" },
+  { k: "siret", t: "SIRET", v: (p) => p.siret || p.siren || "" }
+];
+const tableauUi = { colonnes: ["nom", "activite", "ville", "creation", "tel", "statut", "priorite", "responsable", "dernier"], tri: { k: "priorite", sens: 1 },
+  choisis: new Set(), max: 200, lu: false };
+async function lireReglagesTableau() {
+  if (tableauUi.lu) return;
+  tableauUi.lu = true;
+  const r = await stock.lire("tableau");
+  if (r && Array.isArray(r.colonnes)) tableauUi.colonnes = r.colonnes.filter((k) => COLONNES_TABLEAU.some((c) => c.k === k));
+  if (r && r.tri && COLONNES_TABLEAU.some((c) => c.k === r.tri.k)) tableauUi.tri = r.tri;
+}
+const enregistrerTableau = plusTard(() => stock.ecrire("tableau", { colonnes: tableauUi.colonnes, tri: tableauUi.tri }), 300);
+function colonnesVisibles() {
+  return COLONNES_TABLEAU.filter((c) => (c.fixe || tableauUi.colonnes.includes(c.k)) && (!c.equipe || partageActif()));
+}
+function lignesTableau() {
+  const c = COLONNES_TABLEAU.find((x) => x.k === tableauUi.tri.k) || COLONNES_TABLEAU[0], s = tableauUi.tri.sens;
+  const cle = c.tri || ((p) => normaliser(c.v(p)));
+  return etat.selection.map((p) => [cle(p), p]).sort((a, b) => (a[0] < b[0] ? -s : a[0] > b[0] ? s : 0)).map((x) => x[1]);
+}
+async function ouvrirTableau() {
+  await lireReglagesTableau();
+  const ecran = $("#tableau");
+  tableauUi.max = 200;
+  ecran.hidden = false;
+  dessinerTableau(true);
+  anim.entree(ecran, { y: 10 });
+  document.addEventListener("keydown", clavierTableau, true);
+}
+function fermerTableau() {
+  const ecran = $("#tableau");
+  if (ecran.hidden) return;
+  document.removeEventListener("keydown", clavierTableau, true);
+  anim.sortie(ecran, { y: 8 }).then(() => { ecran.hidden = true; vider(ecran); });
+}
+function clavierTableau(e) { if (e.key === "Escape" && $("#dialogue").hidden && $("#menu").hidden) { e.preventDefault(); fermerTableau(); } }
+function dessinerTableau(ouverture) {
+  const ecran = $("#tableau");
+  if (ecran.hidden) return;
+  const corpsAvant = $(".tableau-corps", ecran), haut = corpsAvant ? corpsAvant.scrollTop : 0;
+  vider(ecran);
+  const lignes = lignesTableau(), cols = colonnesVisibles(), choisis = tableauUi.choisis;
+  // Ce qui n'est plus dans la sélection ne reste pas coché.
+  const ids = new Set(lignes.map((p) => p.id));
+  Array.from(choisis).forEach((id) => { if (!ids.has(id)) choisis.delete(id); });
+  const listeChoisie = () => lignes.filter((p) => choisis.has(p.id));
+  const tous = h("input", { type: "checkbox", "aria-label": "Tout sélectionner", checked: lignes.length && choisis.size === lignes.length ? true : null });
+  tous.indeterminate = choisis.size > 0 && choisis.size < lignes.length;
+  tous.addEventListener("change", () => { if (tous.checked) lignes.forEach((p) => choisis.add(p.id)); else choisis.clear(); dessinerTableau(); });
+  // Les colonnes : une case par colonne, gardée sur l'appareil.
+  const menuColonnes = h("details", { class: "menu-colonnes" }, h("summary", { class: "btn btn-petit" }, icone("reglages"), "Colonnes"),
+    h("div", { class: "liste-colonnes" }, COLONNES_TABLEAU.filter((c) => !c.fixe && (!c.equipe || partageActif())).map((c) => h("label", { class: "ligne" },
+      h("input", { type: "checkbox", checked: tableauUi.colonnes.includes(c.k) || null, onchange: (ev) => {
+        tableauUi.colonnes = ev.target.checked ? tableauUi.colonnes.concat(c.k) : tableauUi.colonnes.filter((k) => k !== c.k);
+        enregistrerTableau(); dessinerTableau(); $(".menu-colonnes", ecran).open = true;
+      } }), h("span", null, c.t)))));
+  // Les actions sur les lignes cochées.
+  const actions = [];
+  if (choisis.size) {
+    const qui = attribuables();
+    if (qui.length) actions.push(h("select", { class: "saisie select-poste", "aria-label": "Attribuer les prospects cochés", onchange: (ev) => {
+      const v = ev.target.value;
+      if (v === "-") return;
+      attribuer(listeChoisie(), v === "_" ? "" : v);
+    } }, h("option", { value: "-" }, "Attribuer à…"), qui.map((m) => h("option", { value: m.id }, m.nom + (m.id === monId() ? " (vous)" : ""))), h("option", { value: "_" }, "Personne")));
+    const campagnes = etat.campagnes.filter((c) => !c.archivee && gereEquipe(c.equipe || null));
+    if (campagnes.length && estGerant()) actions.push(h("select", { class: "saisie select-poste", "aria-label": "Ajouter les prospects cochés à une campagne", onchange: (ev) => {
+      const c = campagneDe(ev.target.value);
+      if (c) ajouterACampagne(c, listeChoisie());
+    } }, h("option", { value: "" }, "Ajouter à une campagne…"), campagnes.map((c) => h("option", { value: c.id }, c.nom))));
+    actions.push(h("select", { class: "saisie select-poste", "aria-label": "Changer le statut des prospects cochés", onchange: (ev) => {
+      const v = ev.target.value;
+      if (v === "-") return;
+      const l = listeChoisie();
+      l.forEach((p) => changerEtat(p, { statut: v }));
+      toast(pluriel(l.length, "prospect", "prospects") + " : " + statutDe(v).nom + ".");
+    } }, h("option", { value: "-" }, "Changer le statut…"), STATUTS.map((s) => h("option", { value: s.code }, s.nom))));
+    actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: () => exporterSelection(listeChoisie(), "selection") }, icone("exporter"), "Exporter"));
+    actions.push(h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => { choisis.clear(); dessinerTableau(); } }, "Tout décocher"));
+  }
+  const entete = h("div", { class: "tableau-haut" },
+    h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer le tableau", onclick: fermerTableau }, icone("croix")),
+    h("div", { class: "tableau-titre" }, h("h2", null, "Prospects"), h("p", { class: "aide" }, pluriel(lignes.length, "prospect", "prospects") + " dans la sélection" + (choisis.size ? ", " + pluriel(choisis.size, "coché", "cochés") : "") + ". Les filtres et la zone du panneau s'appliquent ici.")),
+    h("div", { class: "tableau-outils" }, menuColonnes));
+  const barre = h("div", { class: "tableau-actions", hidden: !choisis.size || null }, h("b", null, pluriel(choisis.size, "prospect coché", "prospects cochés")), actions);
+  // Le tableau : les en-têtes trient, une ligne ouvre la fiche.
+  const th = (c) => {
+    const actif = tableauUi.tri.k === c.k;
+    return h("th", { scope: "col", "aria-sort": actif ? (tableauUi.tri.sens > 0 ? "ascending" : "descending") : "none" },
+      h("button", { type: "button", class: "tri-colonne", onclick: () => { tableauUi.tri = { k: c.k, sens: actif ? -tableauUi.tri.sens : 1 }; enregistrerTableau(); dessinerTableau(); } },
+        c.t, actif ? h("span", { class: "sens", "aria-hidden": "true" }, tableauUi.tri.sens > 0 ? "▲" : "▼") : null));
+  };
+  const tbody = h("tbody");
+  const ligne = (p) => {
+    const coche = h("input", { type: "checkbox", "aria-label": "Cocher " + nomAffiche(p), checked: choisis.has(p.id) || null });
+    coche.addEventListener("click", (ev) => ev.stopPropagation());
+    coche.addEventListener("change", () => { if (coche.checked) choisis.add(p.id); else choisis.delete(p.id); dessinerTableau(); });
+    return h("tr", { "data-id": p.id, class: choisis.has(p.id) ? "cochee" : null, onclick: () => { fermerTableau(); montrerOnglet("prospects"); ouvrirFiche(p); carte.allerA(p); } },
+      h("td", { class: "case" }, coche),
+      cols.map((c) => h(c.fixe ? "th" : "td", c.fixe ? { scope: "row" } : null, c.rendu ? c.rendu(p) : c.k === "tel" && p.tel ? h("a", { href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, p.tel) : c.v(p))));
+  };
+  const ajouterLignes = (de, a) => { lignes.slice(de, a).forEach((p) => tbody.appendChild(ligne(p))); };
+  ajouterLignes(0, tableauUi.max);
+  const table = h("table", { class: "tableau tableau-prospects" }, h("thead", null, h("tr", null, h("th", { class: "case", scope: "col" }, tous), cols.map(th))), tbody);
+  const fin = h("div", { class: "tableau-fin aide" }, lignes.length > tableauUi.max ? "…" : lignes.length ? "" : "Aucun prospect ne passe les filtres.");
+  const corps = h("div", { class: "tableau-corps" }, table, fin);
+  ajouter(ecran, [entete, barre, corps]);
+  // Les lignes suivantes arrivent en défilant.
+  if (lignes.length > tableauUi.max && "IntersectionObserver" in window) {
+    const obs = new IntersectionObserver((e) => {
+      if (!e[0].isIntersecting) return;
+      const de = tableauUi.max;
+      tableauUi.max += 300;
+      ajouterLignes(de, tableauUi.max);
+      if (tableauUi.max >= lignes.length) { obs.disconnect(); fin.textContent = ""; }
+    }, { root: corps, rootMargin: "600px" });
+    obs.observe(fin);
+  }
+  if (!ouverture) corps.scrollTop = haut;
+}
+// Ajouter des prospects à une campagne : ceux qui n'y sont pas, répartis entre ses appelants.
+function ajouterACampagne(c, liste) {
+  if (!gereEquipe(c.equipe || null)) { toast("Cette campagne est gérée par l'encadrement de son équipe.", "erreur"); return; }
+  const deja = ensembleCampagne(c), nouveaux = liste.filter((p) => !deja.has(p.id) && !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p));
+  if (!nouveaux.length) { toast("Ces prospects sont déjà dans « " + c.nom + " », ou ne sont plus à appeler."); return; }
+  majCampagne(c, { ids: c.ids.concat(nouveaux.map((p) => p.id)), attribution: Object.assign({}, c.attribution, repartir(nouveaux, c.appelants, c.appelants.length > 1 ? c.facon : "partagee")) });
+  toast(pluriel(nouveaux.length, "prospect ajouté", "prospects ajoutés") + " à « " + c.nom + " ».");
+}
+
+/* ---------- Les vues enregistrées ----------
+   Une vue garde les filtres, la zone, la position de la carte et les réglages des créations récentes. Une vue « pour moi »
+   suit son auteur sur tous ses appareils ; l'encadrement peut en partager avec son équipe ou toute la BU. */
+let vuesEnregistrees = [];
+async function chargerVues() { const l = await stock.lire("vues"); vuesEnregistrees = Array.isArray(l) ? l : []; }
+const enregistrerVues = plusTard(() => stock.ecrire("vues", vuesEnregistrees), 300);
+function cleVue(v) { return (v.portee === "moi" ? (v.par || monId()) + ":" : "eq:") + v.id; }
+function vueDeCle(cle) { return vuesEnregistrees.find((v) => cleVue(v) === cle) || null; }
+PORTEES.vue = (cle) => { const v = vueDeCle(cle); return v ? { portee: v.portee, equipe: v.equipe || "" } : null; };
+// Les vues que je vois : les miennes, celles de mon équipe (ou des équipes que je gère), celles de toute la BU.
+function vuesVisibles() {
+  return vuesEnregistrees.filter((v) => {
+    if (v.portee === "bu") return true;
+    if (v.portee === "equipe") return !partageActif() || v.equipe === partage.espace.equipe || gereEquipe(v.equipe || null);
+    return !partageActif() || !v.par || v.par === monId();
+  }).sort((a, b) => ({ moi: 0, equipe: 1, bu: 2 }[a.portee] - { moi: 0, equipe: 1, bu: 2 }[b.portee]) || String(a.nom).localeCompare(String(b.nom), "fr"));
+}
+function etatActuelVue(avecCarte, avecCreations) {
+  const c = carte.map ? carte.map.getCenter() : null;
+  return { filtres: copieProfonde(etat.filtres), zone: copieProfonde(etat.zone), tri: etat.tri,
+    carte: avecCarte && c ? { lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), z: carte.map.getZoom() } : null,
+    creations: avecCreations ? { actif: creations.actif, filtres: copieProfonde(creations.filtres) } : null };
+}
+async function enregistrerVue() {
+  const nom = h("input", { class: "saisie", maxlength: 60, placeholder: "Par exemple : boulangeries de Caen, moins de 6 mois", "aria-label": "Nom de la vue" });
+  const gerees = partageActif() ? equipesGerees() : [];
+  const portee = h("select", { class: "saisie", "aria-label": "Pour qui" }, h("option", { value: "moi" }, "Pour moi"),
+    gerees.map((e) => h("option", { value: "e:" + e.id }, "Pour l'équipe « " + e.nom + " »")),
+    partageActif() && monNiveau() === "bu" ? h("option", { value: "bu" }, "Pour toute la BU") : null);
+  const garderCarte = h("input", { type: "checkbox", checked: true });
+  const garderCrea = h("input", { type: "checkbox", checked: creations.actif || null });
+  const ok = await dialogue("Enregistrer la vue", h("div", { style: { display: "grid", gap: "12px" } },
+    h("p", { class: "aide" }, descriptionSelection() + "."),
+    h("label", { class: "champ" }, h("span", null, "Nom"), nom),
+    partageActif() && portee.options.length > 1 ? h("label", { class: "champ" }, h("span", null, "Pour qui"), portee) : null,
+    h("label", { class: "ligne", style: { padding: "0" } }, garderCarte, h("span", null, "Revenir aussi à cet endroit de la carte")),
+    h("label", { class: "ligne", style: { padding: "0" } }, garderCrea, h("span", null, "Avec les réglages des créations récentes"))),
+    [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => (nom.value.trim() ? null : "Donnez un nom à la vue.") }]);
+  if (!ok) return;
+  const p = portee.value, v = Object.assign({ id: nouvelId("w"), nom: nom.value.trim(), portee: p === "moi" ? "moi" : p === "bu" ? "bu" : "equipe", equipe: p.indexOf("e:") === 0 ? p.slice(2) : "",
+    par: monId(), parNom: monNom(), le: new Date().toISOString() }, etatActuelVue(garderCarte.checked, garderCrea.checked));
+  vuesEnregistrees.push(v);
+  enregistrerVues();
+  partageNoter("vue", cleVue(v));
+  toast("Vue « " + v.nom + " » enregistrée" + (v.portee === "moi" ? "." : v.portee === "bu" ? " pour toute la BU." : " pour l'équipe « " + nomEquipe(v.equipe) + " »."));
+  recalculer("vues");
+}
+function appliquerVue(v) {
+  etat.filtres = Object.assign(filtresVides(), copieProfonde(v.filtres || {}));
+  etat.zone = v.zone ? copieProfonde(v.zone) : null;
+  if (v.tri) etat.tri = v.tri;
+  carte.dessinerZone();
+  if (v.creations) {
+    Object.assign(creations.filtres, v.creations.filtres || {});
+    creations.enregistrer();
+    if (v.creations.actif !== creations.actif) creations.activer(v.creations.actif);
+    else creations.dessiner();
+  }
+  if (v.carte && carte.map) carte.map.setView([v.carte.lat, v.carte.lon], v.carte.z, { animate: !REDUIT });
+  listeMax = 50;
+  recalculer("filtres");
+  toast("Vue « " + v.nom + " ».");
+}
+function supprimerVue(v) {
+  vuesEnregistrees = vuesEnregistrees.filter((x) => x !== v);
+  enregistrerVues();
+  partageSupprimer("vue", cleVue(v));
+  recalculer("vues");
+}
+function peutModifierVue(v) { return v.portee === "moi" ? !partageActif() || !v.par || v.par === monId() : gereEquipe(v.portee === "bu" ? null : v.equipe || null); }
+// Les vues en tête de la liste des prospects : un geste pour revenir à une sélection.
+function blocVues() {
+  const l = vuesVisibles();
+  return h("div", { class: "vues-enregistrees" },
+    h("div", { class: "puces", role: "group", "aria-label": "Vues enregistrées" },
+      l.slice(0, 8).map((v) => h("button", { class: "puce", type: "button", "data-k": "vue:" + v.id, title: v.portee === "moi" ? "Votre vue" : v.portee === "bu" ? "Vue de toute la BU" : "Vue de l'équipe « " + nomEquipe(v.equipe) + " »", onclick: () => appliquerVue(v) },
+        v.portee === "moi" ? null : icone("groupe"), v.nom)),
+      h("button", { class: "puce", type: "button", "data-k": "vue-enregistrer", onclick: enregistrerVue }, icone("plus"), l.length ? "Enregistrer" : "Enregistrer cette vue"),
+      l.length ? h("button", { class: "puce", type: "button", onclick: ouvrirVues }, "Gérer") : null));
+}
+function ouvrirVues() {
+  ouvrirSousVue((el) => {
+    const l = vuesVisibles();
+    ajouter(el, h("div", { class: "entete-vue" }, h("h2", null, "Vues enregistrées"),
+      h("p", { class: "aide" }, "Une vue garde les filtres, la zone, l'endroit de la carte et les réglages des créations récentes. Les vues de l'équipe sont partagées par son encadrement.")));
+    if (!l.length) { el.appendChild(h("p", { class: "aide" }, "Aucune vue pour l'instant.")); return; }
+    el.appendChild(h("div", { class: "groupe-liste" }, l.map((v) => h("div", { class: "ligne" },
+      h("span", { style: { display: "grid", minWidth: "0" } }, h("b", { style: { fontWeight: 600 } }, v.nom),
+        h("span", { class: "aide" }, (v.portee === "moi" ? "Pour vous" : v.portee === "bu" ? "Toute la BU" : "Équipe « " + nomEquipe(v.equipe) + " »") + (v.parNom && v.par !== monId() ? ", par " + v.parNom : "") + (v.le ? ", le " + dateTexte(v.le.slice(0, 10)) : ""))),
+      h("span", { class: "fin" }, h("button", { class: "btn btn-petit", type: "button", onclick: () => { fermerSousVue(); appliquerVue(v); } }, "Voir"),
+        peutModifierVue(v) ? h("button", { class: "btn btn-petit btn-texte btn-danger", type: "button", "aria-label": "Supprimer la vue " + v.nom, onclick: async () => {
+          const ok = await dialogue("Supprimer la vue « " + v.nom + " » ?", h("p", null, v.portee === "moi" ? "Elle disparaît de vos appareils." : "Elle disparaît pour toute l'équipe."),
+            [{ texte: "Annuler", valeur: false }, { texte: "Supprimer", valeur: true, classe: "btn-danger" }]);
+          if (ok) { supprimerVue(v); rafraichirSousVue(); }
+        } }, icone("poubelle")) : null)))));
+  }, "vues");
+}
+
+/* ---------- La recherche en langage courant ----------
+   « boulangeries Caen moins de 6 mois avec téléphone » devient des filtres, sans intelligence artificielle :
+   des règles simples sur les mots, les communes et les départements connus. Avec « créations », les réglages vont
+   à la carte des créations récentes. */
+const MOTS_VIDES = new Set(["de", "des", "du", "la", "le", "les", "l", "d", "a", "au", "aux", "en", "et", "sur", "dans", "pour", "par", "qui", "ont", "sont", "un", "une",
+  "entreprise", "entreprises", "societe", "societes", "prospect", "prospects", "tous", "toutes", "mes", "mon", "ma", "autour", "pres", "vers", "cote", "ville"]);
+const SECTEURS_MOTS = { batiment: "F", btp: "F", construction: "F", artisans: "F", restaurant: "I", restaurants: "I", restauration: "I", hotel: "I", hotels: "I", hotellerie: "I",
+  commerce: "G", commerces: "G", magasin: "G", magasins: "G", boutique: "G", boutiques: "G", garage: "G", garages: "G", transport: "H", transports: "H", taxi: "H", taxis: "H",
+  informatique: "J", numerique: "J", immobilier: "L", immobiliere: "L", sante: "Q", medical: "Q", medecin: "Q", medecins: "Q", infirmier: "Q", enseignement: "P", formation: "P",
+  agriculture: "A", agricole: "A", industrie: "C", industriel: "C", conseil: "M", juridique: "M", avocat: "M", avocats: "M", architecte: "M", nettoyage: "N", securite: "N" };
+function interpreterRecherche(texte) {
+  let q = " " + normaliser(texte).replace(/[’']/g, " ").replace(/[,;.!?]/g, " ") + " ";
+  const f = {}, morceaux = [];
+  const prendre = (re, fn) => { const m = re.exec(q); if (m) { q = q.replace(m[0], " "); fn(m); } };
+  const creationsVisees = /\b(creations?|nouvelles entreprises|jeunes entreprises)\b/.test(q);
+  q = q.replace(/\b(creations? recentes?|creations?|nouvelles entreprises|jeunes entreprises)\b/g, " ");
+  prendre(/\b(?:(?:creees?|crees?)\s+)?(?:il y a\s+|depuis\s+|de\s+)?moins (?:de|d)\s+(\d{1,2})\s*(mois|ans?)\b/, (m) => {
+    const mois = Number(m[1]) * (m[2].indexOf("an") === 0 ? 12 : 1);
+    if (mois > 0 && mois <= 48) { f.age = mois; morceaux.push("moins de " + (m[2].indexOf("an") === 0 ? pluriel(Number(m[1]), "an") : m[1] + " mois")); }
+  });
+  prendre(/\bsans (?:telephone|tel|numero)\b/, () => { f.coord = "sanstel"; morceaux.push("sans téléphone"); });
+  prendre(/\b(?:avec )?(?:un |le )?(?:telephone|tel|numero)\b/, () => { f.coord = "tel"; morceaux.push("avec téléphone"); });
+  prendre(/\bavec (?:un )?contact\b/, () => { f.coord = "contact"; morceaux.push("avec un contact"); });
+  prendre(/\b(?:en )?priorite haute\b|\bhaute priorite\b/, () => { f.niveau = "haute"; morceaux.push("priorité haute"); });
+  prendre(/\bjamais appeles?\b|\bpas encore appeles?\b|\ba appeler\b/, () => { f.statuts = [""]; morceaux.push("jamais appelés"); });
+  prendre(/\ba rappeler\b|\brappels?\b/, () => { f.statuts = ["rappeler"]; morceaux.push("à rappeler"); });
+  prendre(/\bpas joignables?\b|\binjoignables?\b/, () => { f.statuts = ["injoignable"]; morceaux.push("pas joignables"); });
+  prendre(/\bsans salaries?\b/, () => { f.effectifs = ["0"]; morceaux.push("sans salarié"); });
+  prendre(/\b(?:avec (?:des )?)?(?:salaries|employeurs?|qui emploient)\b/, () => { f.effectifs = ["1-9", "10-49", "50+"]; f.salaries = true; morceaux.push("avec des salariés"); });
+  prendre(/\b(?:attribues? a moi|mes prospects|pour moi)\b/, () => { f.responsable = "moi"; morceaux.push("attribués à vous"); });
+  prendre(/\b(?:avec un )?signal(?:aux)?(?: recents?)?\b|\bont demenage\b|\bdemenagements?\b/, () => { f.signaux = true; morceaux.push("avec un signal récent"); });
+  prendre(/\bnouvelles\b/, () => { f.nouvelles = true; morceaux.push("nouvelles"); });
+  // Un département : son nom, ou son numéro (« dans le 14 », « (14) »).
+  const noms = Object.entries(DEPARTEMENTS).map(([c, n]) => [c, " " + normaliser(n).replace(/-/g, " ") + " "]).sort((a, b) => b[1].length - a[1].length);
+  q = q.replace(/-/g, " ");
+  for (const [c, n] of noms) if (q.includes(n)) { q = q.replace(n, " "); f.departements = [c]; morceaux.push(DEPARTEMENTS[c]); break; }
+  if (!f.departements) prendre(/\b(?:departement|dans le|le|du)\s+(\d{2}|2a|2b|97[1-6])\b|\((\d{2}|2a|2b)\)/, (m) => { const c = (m[1] || m[2]).toUpperCase(); if (DEPARTEMENTS[c]) { f.departements = [c]; morceaux.push(DEPARTEMENTS[c]); } });
+  // Une commune des prospects : la plus longue trouvée dans la phrase.
+  const communes = new Map();
+  etat.prospects.forEach((p) => { if (p.ville) { const n = " " + normaliser(p.ville).replace(/-/g, " ") + " "; if (!communes.has(n)) communes.set(n, { nom: p.ville, cles: new Set() }); communes.get(n).cles.add(p.cleCommune); } });
+  const trouvee = Array.from(communes.keys()).filter((n) => n.trim().length >= 3 && q.includes(n)).sort((a, b) => b.length - a.length)[0];
+  if (trouvee) { q = q.replace(trouvee, " "); f.communes = Array.from(communes.get(trouvee).cles); f.communeNom = communes.get(trouvee).nom; morceaux.push(communes.get(trouvee).nom); }
+  // Le reste : un secteur connu, sinon des mots cherchés dans le nom et l'activité (au singulier).
+  const reste = q.split(" ").filter((m) => m && !MOTS_VIDES.has(m) && m.length >= 3);
+  const mots = [];
+  reste.forEach((m) => {
+    if (SECTEURS_MOTS[m] && !f.sections) { f.sections = [SECTEURS_MOTS[m]]; morceaux.push(SECTIONS[SECTEURS_MOTS[m]]); return; }
+    mots.push(m.length > 4 && /[sx]$/.test(m) ? m.slice(0, -1) : m);   // boulangeries, restaurants, bureaux : au singulier
+  });
+  if (mots.length) { f.texte = mots.join(" "); morceaux.unshift(mots.join(" ")); }
+  return { filtres: f, morceaux, creations: creationsVisees, compris: morceaux.length > 0 };
+}
+// Les filtres compris, appliqués aux prospects (le nombre se calcule sans rien changer).
+function filtresDeRecherche(r) {
+  const f = filtresVides(), x = r.filtres;
+  ["texte", "age", "coord", "niveau", "statuts", "effectifs", "departements", "communes", "sections", "responsable"].forEach((k) => { if (x[k] !== undefined) f[k] = copieProfonde(x[k]); });
+  return f;
+}
+function compterAvec(filtres) {
+  const avant = etat.filtres;
+  etat.filtres = filtres;
+  try { return etat.prospects.filter(passe).length; } finally { etat.filtres = avant; }
+}
+function appliquerRecherche(r) {
+  if (r.creations) {
+    const x = r.filtres, cf = creations.filtres;
+    Object.assign(cf, { nouvelles: !!x.nouvelles, salaries: !!x.salaries || (x.effectifs && x.effectifs[0] !== "0") || false, signaux: !!x.signaux,
+      section: x.sections ? x.sections[0] : "", dep: x.departements ? x.departements[0] : "", age: x.age || 0 });
+    creations.enregistrer();
+    (creations.actif ? Promise.resolve() : creations.activer(true)).then(() => {
+      const d = cf.dep && creations.deps ? creations.deps.find((y) => y.code === cf.dep) : null;
+      if (d) carte.map.flyToBounds(d.boite, Object.assign({ duration: REDUIT ? 0 : .8 }, carte.marges()));
+      creations.dessiner();
+      ouvrirCreations();
+    });
+    toast("Créations récentes : " + r.morceaux.join(", ") + ".");
+    return;
+  }
+  etat.filtres = filtresDeRecherche(r);
+  listeMax = 50;
+  montrerOnglet("prospects");
+  recalculer("filtres");
+  const l = etat.prospects.filter(passe);
+  if (l.some((p) => p.lat !== null)) carte.cadrer(l);
 }
 
 
@@ -9113,6 +9661,7 @@ function ouvrirApp(vague) {
   if (!appPrete) {
     app.hidden = false;
     carte.init();
+    affichage.preparer();
     creations.pret = creations.preparer();
     preparerOnglets();
     preparerRechercheLieu();

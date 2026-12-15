@@ -79,6 +79,7 @@ const carte = {
   recolorer() {
     for (const [id, mk] of this.points) { const p = etat.parId.get(id); if (p) mk.setStyle(this.style(p)); }
     this.legende();
+    if (affichage.pret) affichage.maj();
   },
   attenuer(oui) {
     if (this.attenue === !!oui) return;
@@ -148,6 +149,7 @@ const carte = {
     reglageZone();
   },
   clic(e) {
+    if (!this.outil && affichage.clic(e)) return;
     if (this.outil === "point" && this.surClic) { const fn = this.surClic; this.surClic = null; this.choisirOutil(""); fn(e.latlng); return; }
     if (this.outil === "rayon") { this.zoneRayon([e.latlng.lat, e.latlng.lng], etat.zone && etat.zone.type === "rayon" ? etat.zone.km : 10); this.choisirOutil(""); }
     else if (this.outil === "temps") { this.zoneTemps([e.latlng.lat, e.latlng.lng], etat.zone && etat.zone.type === "temps" ? etat.zone.minutes : 20); this.choisirOutil(""); }
@@ -312,7 +314,7 @@ const carte = {
     vider(l);
     const choix = h("select", { "aria-label": "Couleur des points", onchange: (e) => { etat.couleur = e.target.value; this.recolorer(); enregistrerTout(); } },
       [["statut", "Statut"], ["priorite", "Priorité"], ["age", "Ancienneté"], ["groupe", "Secteur"]].map(([v, t]) => h("option", { value: v, selected: etat.couleur === v ? "selected" : null }, t)));
-    ajouter(l, [h("span", null, "Couleur", choix)]);
+    ajouter(l, [h("span", null, affichage.mode === "bulles" ? "Anneau des bulles" : "Couleur", choix)]);
     const c = this.couleurs;
     let items = [];
     if (etat.couleur === "age") items = [[c.vert, "moins de 3 mois"], [c.cyan, "3 à 6 mois"], [c.bleu, "6 à 12 mois"], [c.indigo, "1 à 2 ans"], [c.gris, "plus ancien"]];

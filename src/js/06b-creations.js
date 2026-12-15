@@ -55,12 +55,13 @@ const creations = {
     this.enregistrer();
     if (!this.actif) {
       if (this.couche) { this.couche.remove(); this.couche = null; }
+      if (affichage.pret) affichage.maj();
       this.majPanneau();
       return;
     }
     if (!this.couche) this.couche = new CoucheCreations().addTo(carte.map);
     if (!this.index && this.etat !== "chargement") await this.chargerIndex();
-    this.dessiner();
+    if (affichage.pret) affichage.maj(); else this.dessiner();
   },
 
   async chargerIndex() {
@@ -109,6 +110,8 @@ const creations = {
     if (f.nouvelles) return f.ecartees && f.domiciliees ? s.nva : s.nv;
     return s.n - (f.ecartees ? 0 : s.hc) - (f.domiciliees ? 0 : s.dm);
   },
+  // Ce que la vue montrerait avec les réglages : de quoi choisir entre points et bulles.
+  estimer(b) { return this.index ? this.feuillesDans(b).reduce((s, t) => s + this.combien(t), 0) : 0; },
   feuillesDans(b) {
     const s = b.getSouth(), n = b.getNorth(), o = b.getWest(), e = b.getEast();
     return this.feuilles.filter((t) => t.nord >= s && t.sud <= n && t.est >= o && t.ouest <= e);
@@ -130,7 +133,9 @@ const creations = {
     const vue = m.getBounds().pad(.15);
     const visibles = this.feuillesDans(vue);
     const total = visibles.reduce((s, t) => s + this.combien(t), 0);
-    this.mode = z < CREA_ZOOM_DEPS ? "deps" : z >= CREA_ZOOM_POINTS || total <= CREA_POINTS_MAX ? "points" : "bulles";
+    // La même règle que les prospects : de loin des bulles (par département tout en haut), de près des points.
+    this.mode = z < CREA_ZOOM_DEPS ? "deps" : affichage.pret ? (affichage.mode === "points" ? "points" : "bulles")
+      : z >= CREA_ZOOM_POINTS || total <= CREA_POINTS_MAX ? "points" : "bulles";
     this.estimation = total;
     if (this.mode === "points") this.charger(visibles.map((t) => t.cle));
     this.couche.peindre();
@@ -252,7 +257,7 @@ const CoucheCreations = L.Layer.extend({
   onAdd(map) {
     if (!map.getPane("creations")) { const p = map.createPane("creations"); p.style.zIndex = 350; p.style.pointerEvents = "none"; }
     this._canevas = L.DomUtil.create("canvas", "couche-creations", map.getPane("creations"));
-    this._redessiner = () => { cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => creations.dessiner()); };
+    this._redessiner = () => { if (affichage.pret) return; cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => creations.dessiner()); };
     this._cacher = () => { this._canevas.style.opacity = "0"; };
     map.on("moveend zoomend resize", this._redessiner);
     map.on("move", this._suivre = () => { cancelAnimationFrame(this._rp); this._rp = requestAnimationFrame(() => this.peindre()); });
@@ -319,6 +324,18 @@ const CoucheCreations = L.Layer.extend({
       else if (voisine.boite) voisine.boite.extend([g.lat, g.lon]);
       voisine.fusion = true;
     });
+    const prospects = affichage.pret && affichage.mode === "bulles" ? affichage.aLEcran() : [];
+    const avecBadge = !creations.filtres.nouvelles;
+    placees.forEach((g) => {
+      prospects.forEach((q) => {
+        // Assez loin pour que la pastille des nouvelles (en haut à droite) ne touche pas la bulle des prospects.
+        const dx = g.x - q.x, dy = g.y - q.y, d = Math.hypot(dx, dy), min = g.r + q.r + 6 + (avecBadge && g.nv ? 16 : 0);
+        if (d >= min) return;
+        const ux = d > .5 ? dx / d : .7071, uy = d > .5 ? dy / d : -.7071;
+        g.x = q.x + ux * min; g.y = q.y + uy * min;
+        if (ux < 0) g.badgeGauche = true;   // la pastille passe du côté opposé à la bulle des prospects
+      });
+    });
     placees.sort((a, b) => a.n - b.n).forEach((g) => {
       const p = { x: g.x, y: g.y };
       if (p.x < -60 || p.y < -60 || p.x > taille.x + 60 || p.y > taille.y + 60) return;
@@ -328,7 +345,7 @@ const CoucheCreations = L.Layer.extend({
       ctx.lineWidth = 2; ctx.strokeStyle = coul.violet; ctx.stroke();
       ctx.fillStyle = coul.texte; ctx.fillText(t, p.x, p.y + .5);
       if (g.nv && !creations.filtres.nouvelles) {
-        const tv = court(g.nv), l = ctx.measureText(tv).width + 22, x = p.x + r * .55, y = p.y - r * .78;
+        const tv = court(g.nv), l = ctx.measureText(tv).width + 22, x = g.badgeGauche ? p.x - r * .55 - l + 8 : p.x + r * .55, y = p.y - r * .78;
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - 4, y - 9, l, 18, 9) : ctx.rect(x - 4, y - 9, l, 18);
         ctx.fillStyle = coul.orange; ctx.fill();
         etincelle(ctx, x + 6, y, 5.5, coul.plein, null);

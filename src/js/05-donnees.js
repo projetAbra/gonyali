@@ -73,7 +73,7 @@ const etat = {
   agenda: { commercial: "", date: "" }
 };
 function filtresVides() {
-  return { texte: "", age: null, niveau: "", coord: "", statuts: [], sections: [], effectifs: [], departements: [], communes: [], tranches: [], prioritaires: false, masquer: true, groupe: "", rappels: false, campagne: "" };
+  return { texte: "", age: null, niveau: "", coord: "", statuts: [], sections: [], effectifs: [], departements: [], communes: [], tranches: [], prioritaires: false, masquer: true, groupe: "", rappels: false, campagne: "", responsable: "" };
 }
 etat.filtres = filtresVides();
 const ecouteurs = new Set();
@@ -164,6 +164,7 @@ function passe(p) {
   if (f.tranches.length && !f.tranches.includes(p.tempsRoute || "")) return false;
   if (f.prioritaires && !p.prioritaire) return false;
   if (f.groupe && (e.groupe || "") !== f.groupe) return false;
+  if (f.responsable && (f.responsable === "moi" ? (e.responsable || "") !== monId() : f.responsable === "aucun" ? !!e.responsable : (e.responsable || "") !== f.responsable)) return false;
   if (f.campagne) { const c = campagneDe(f.campagne); if (!c || !ensembleCampagne(c).has(p.id)) return false; }
   if (f.texte) { const mots = normaliser(f.texte).split(" "); if (!mots.every((m) => p.cherche.includes(m))) return false; }
   if (etat.zone && !dansZone(p)) return false;

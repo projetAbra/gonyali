@@ -9,7 +9,7 @@ const SERVEUR = { url: "https://qgpqykgwaonlstkegmly.supabase.co", cle: "sb_publ
 const ADRESSE_PUBLIQUE = "https://projetabra.github.io/gonyali/";
 const CHAMPS_PROSPECT = ["nom", "enseigne", "siren", "siret", "tel", "mail", "site", "source", "creation", "activite", "naf", "effectif", "dirigeant", "qualite",
   "adresse", "cp", "ville", "insee", "lat", "lon", "geo", "geoEchec", "adresseEchec", "etab", "signes", "tempsRoute", "origines", "telManuel", "mailManuel", "contact", "telFaux"];
-const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "maj"];
+const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "responsable", "maj"];
 const DUREE_VERROU = 180000;   // une entreprise reste réservée trois minutes, prolongées tant que sa fiche d'appel est ouverte
 
 const partage = {
@@ -179,6 +179,7 @@ function valeursLocales(type, cle) {
     case "journee": { const j = etat.journees[cle] || {}; return { depart: j.depart || null, retour: j.retour || null }; }
     case "import": { const i = etat.imports.find((x) => x.id === cle); return i ? Object.assign({}, i) : null; }
     case "liste": return cle === "prioritaires" || cle === "exclusions" ? { valeur: etat[cle] || null } : null;
+    case "vue": { const v = vueDeCle(cle); return v ? copieProfonde(v) : null; }
     case "verrou": return partage.verrous.get(cle) || null;
     case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
@@ -548,6 +549,18 @@ const APPLIQUER = {
   },
   // Un membre qui arrive ou change de prénom : la liste des membres se met à jour.
   membre() { actualiserMembresBientot(); },
+  // Une vue enregistrée : la sienne sur un autre appareil, ou une vue partagée par l'encadrement.
+  vue(cle, d, supprime) {
+    const i = vuesEnregistrees.findIndex((v) => cleVue(v) === cle);
+    if (supprime) { if (i >= 0) vuesEnregistrees.splice(i, 1); }
+    else {
+      const v = i >= 0 ? vuesEnregistrees[i] : { id: cle.split(":").pop(), nom: "Vue", portee: "moi", equipe: "", par: "", filtres: {} };
+      Object.keys(d).forEach((k) => { if (d[k] !== null) v[k] = d[k]; });
+      if (i < 0) vuesEnregistrees.push(v);
+    }
+    enregistrerVues();
+    recepteur.vues = true;
+  },
   // Un agenda Outlook publié vient d'être lu par un membre : les autres en reçoivent les rendez-vous sans le relire.
   agenda(cle, d, supprime) {
     if (supprime) { partage.agendas.delete(cle); return; }
@@ -595,6 +608,7 @@ function apresReception() {
   if (r.prospects || r.positions) recalculer("placement");
   if (r.etats || r.fiches || r.verrous || r.listes) recalculer("etat");
   if (r.campagnes) recalculer("campagnes");
+  if (r.vues) recalculer("vues");
   if (r.agenda || r.equipe) { recalculer("agenda"); placerRdvs(); }
   if (typeof rafraichirAppels === "function") rafraichirAppels(r);
   indiquerPartage();

@@ -214,6 +214,7 @@ function ouvrirApp(vague) {
   if (!appPrete) {
     app.hidden = false;
     carte.init();
+    affichage.preparer();
     creations.pret = creations.preparer();
     preparerOnglets();
     preparerRechercheLieu();

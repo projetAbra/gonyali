@@ -89,6 +89,18 @@ def pixels(page):
     }""", [list(ORANGE), list(VIOLET), list(BLEU)])
 
 
+def jusqu_aux_points(page, sv):
+    """La carte regroupe en bulles tant que la vue est trop dense : on zoome au clavier (autour du centre) jusqu'aux points."""
+    etat = sv.locator("[data-k=etat-creations]")
+    for _ in range(5):
+        if "écran" in etat.inner_text():
+            return
+        page.locator("#plan").focus()
+        page.keyboard.press("NumpadAdd")
+        page.wait_for_timeout(1200)
+    raise AssertionError("toujours des bulles : " + etat.inner_text())
+
+
 def essai(page, url, mobile, site):
     erreurs = []
     page.on("pageerror", lambda e: erreurs.append(str(e)))
@@ -109,6 +121,9 @@ def essai(page, url, mobile, site):
     page.wait_for_timeout(1500)
     if mobile:
         page.locator("#b-creations").click()   # la feuille s'était baissée pour la carte : on rouvre le panneau
+    # La vue de Caen est dense : bulles d'abord, prospects comme créations ; un cran de zoom et ce sont des points.
+    expect(sv.locator("[data-k=etat-creations]")).to_contain_text(re.compile(r"Zoomez pour les voir une à une|à l.écran"), timeout=15000)
+    jusqu_aux_points(page, sv)
     expect(sv.locator("[data-k=etat-creations]")).to_contain_text(re.compile(r"entreprises à l.écran, dont 40 nouvelles"), timeout=15000)
     px = pixels(page)
     assert px["orange"] > 40 and px["violet"] > 200, px

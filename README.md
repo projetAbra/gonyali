@@ -19,6 +19,7 @@ Les données viennent de la base Sirene de l'Insee (Licence Ouverte 2.0) : le st
 - le 2, le stock du mois est paru : passage complet. Une adresse sans position de l'Insee est géocodée par la Géoplateforme de l'IGN, sinon placée au centre de sa commune ;
 - le 16, les créations, fermetures et changements des quinze derniers jours viennent de l'API Sirene, si le secret `INSEE_CLE` du dépôt contient une clé de l'API Sirene (compte gratuit sur portail-api.insee.fr). Sans clé, la mise à jour suivante attend le stock du mois ;
 - une entreprise est « nouvelle » quand elle est arrivée depuis l'édition précédente ;
+- la comparaison avec l'édition précédente donne des signaux, gardés six mois : un déménagement (un nouvel établissement remplace un ancien, fermé), un établissement de plus, des premiers salariés. Sur la carte, un anneau bleu ; dans la fiche, la date de la mise à jour qui l'a vu ; dans la priorité d'un prospect, quelques points de plus ;
 - l'édition est découpée en tuiles (au plus 3 000 entreprises chacune) et rangée dans la branche `donnees`, remplacée à chaque fois, sans historique ;
 - le site est publié par GitHub Actions avec ses données, sous `donnees/creations/`. Réglage nécessaire une fois : Settings, Pages, Source, « GitHub Actions ».
 

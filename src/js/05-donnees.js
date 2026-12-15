@@ -131,6 +131,7 @@ function noter(p) {
   if (p.enseigne || /enseigne/.test(sg)) { s += 12; r.push("une enseigne, donc un commerce ou un local"); }
   if (/salari/.test(sg) || p.effectifG === "1-9" || p.effectifG === "10-49" || p.effectifG === "50+") { s += 12; r.push("des salariés"); }
   if (/local ouvert/.test(sg)) { s += 10; r.push("un local ouvert récemment"); }
+  if (/demenagement recent|nouvel etablissement|premiers salaries/.test(sg)) { s += 8; r.push("un changement récent : déménagement, nouveau site ou premiers salariés"); }
   if (/offre possible jusqu.au (\d{1,2}) (\S+) (\d{4})/.test(sg)) { s += 6; r.push("une offre encore possible"); }
   if (p.tel) { s += 15; r.push("un téléphone connu"); }
   else if (p.mail || p.site) { s += 5; r.push("un mail ou un site connu"); }

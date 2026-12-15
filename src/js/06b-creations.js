@@ -15,10 +15,19 @@ const TRANCHES_EFFECTIF = { NN: "Sans salarié", "00": "Sans salarié", "01": "1
   "32": "250 à 499 salariés", "41": "500 à 999 salariés", "42": "1 000 à 1 999 salariés", "51": "2 000 à 4 999 salariés",
   "52": "5 000 à 9 999 salariés", "53": "10 000 salariés et plus" };
 const ECARTES_TEXTE = { i: "SCI ou location immobilière", h: "Holding ou fonds", a: "Association", p: "Production d'électricité", v: "Coursier ou vente à domicile" };
+// Ce que les mises à jour révèlent : un déménagement, un établissement de plus, des premiers salariés (gardés six mois).
+const SIGNAUX_CREA = {
+  t: { titre: "A déménagé", signe: "déménagement récent", un: "déménagement", plusieurs: "déménagements" },
+  o: { titre: "Nouvel établissement", signe: "nouvel établissement", un: "nouvel établissement", plusieurs: "nouveaux établissements" },
+  s: { titre: "Premiers salariés", signe: "premiers salariés", un: "première embauche", plusieurs: "premières embauches" } };
+function lireSignauxCrea(t) {
+  if (!t) return [];
+  return t.split(",").map((m) => { const [code, d] = m.split(":"); return SIGNAUX_CREA[code] ? { code, date: isoCompact(d) } : null; }).filter(Boolean);
+}
 
 const creations = {
   index: null, naf: {}, feuilles: [], tuiles: new Map(), enCours: new Map(), etat: "", actif: false,
-  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false },
+  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false },
   couche: null, mode: "", bulles: [], dessines: [], choisi: null, chargement: 0, prete: false,
 
   // Le bouton de la carte et les réglages gardés sur l'appareil.
@@ -70,11 +79,11 @@ const creations = {
       this.feuilles = ix.tuiles.map((t) => {
         const z = t[k(ct, "z")], x = t[k(ct, "x")], y = t[k(ct, "y")], n = Math.pow(2, z);
         return { cle: z + "-" + x + "-" + y, z, n: t[k(ct, "n")], hc: t[k(ct, "ecartees")], dm: t[k(ct, "domiciliees")], nv: t[k(ct, "nouvellesCiblables")],
-          nva: t[k(ct, "nouvelles")], lat: t[k(ct, "lat")], lon: t[k(ct, "lon")],
+          nva: t[k(ct, "nouvelles")], lat: t[k(ct, "lat")], lon: t[k(ct, "lon")], sg: k(ct, "signaux") >= 0 ? t[k(ct, "signaux")] || 0 : 0,
           ouest: x / n * 360 - 180, est: (x + 1) / n * 360 - 180, nord: latTuile(y, n), sud: latTuile(y + 1, n) };
       });
       this.deps = ix.deps.map((d) => ({ code: d[k(cd, "code")], n: d[k(cd, "n")], hc: d[k(cd, "ecartees")], dm: d[k(cd, "domiciliees")],
-        nv: d[k(cd, "nouvellesCiblables")], nva: d[k(cd, "nouvelles")], lat: d[k(cd, "lat")], lon: d[k(cd, "lon")],
+        nv: d[k(cd, "nouvellesCiblables")], nva: d[k(cd, "nouvelles")], lat: d[k(cd, "lat")], lon: d[k(cd, "lon")], sg: k(cd, "signaux") >= 0 ? d[k(cd, "signaux")] || 0 : 0,
         boite: [[d[k(cd, "sud")], d[k(cd, "ouest")]], [d[k(cd, "nord")], d[k(cd, "est")]]] }));
       this.etat = "pret";
       this.badge();
@@ -96,6 +105,7 @@ const creations = {
   // Ce que la vue montre : des départements, des bulles ou des points.
   combien(s) {
     const f = this.filtres;
+    if (f.signaux) return s.sg || 0;
     if (f.nouvelles) return f.ecartees && f.domiciliees ? s.nva : s.nv;
     return s.n - (f.ecartees ? 0 : s.hc) - (f.domiciliees ? 0 : s.dm);
   },
@@ -109,6 +119,7 @@ const creations = {
     if (!f.ecartees && x.ec) return false;
     if (!f.domiciliees && x.dom) return false;
     if (f.nouvelles && !x.nouvelle) return false;
+    if (f.signaux && !x.sg.length) return false;
     if (f.salaries && !x.emp) return false;
     if (f.section && sectionDe(x.naf) !== f.section) return false;
     return true;
@@ -160,7 +171,8 @@ const creations = {
       const d = v[c.drapeaux] || "", ap = isoCompact(v[c.apparition]);
       points.push({ siret: v[c.siret], nom: v[c.nom], enseigne: v[c.enseigne], naf: v[c.naf], creation: isoCompact(v[c.creation]),
         lat: +v[c.lat], lon: +v[c.lon], adresse: v[c.adresse], cp: v[c.cp], commune: v[c.commune], insee: v[c.insee], nature: v[c.nature],
-        tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e") });
+        tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"),
+        sg: c.signaux === undefined ? [] : lireSignauxCrea(v[c.signaux]) });
     }
     this.tuiles.set(cle, { points, vu: Date.now() });
     if (this.tuiles.size > CREA_TUILES_GARDEES) {
@@ -351,6 +363,13 @@ const CoucheCreations = L.Layer.extend({
     // Les étincelles aussi en deux passes : tous les contours clairs, puis toutes les couleurs.
     nouveaux.forEach((o) => etincelle(ctx, o.px, o.py, o.r, null, coul.plein));
     nouveaux.forEach((o) => etincelle(ctx, o.px, o.py, o.r, coul.orange, null));
+    // Un signal récent (déménagement, nouvel établissement, premiers salariés) : un anneau bleu.
+    const signales = creations.dessines.filter((o) => o.point.sg.length);
+    if (signales.length) {
+      ctx.beginPath(); signales.forEach((o) => { const r = o.r + 3.2; ctx.moveTo(o.px + r, o.py); ctx.arc(o.px, o.py, r, 0, 2 * Math.PI); });
+      ctx.lineWidth = 3.4; ctx.strokeStyle = coul.plein; ctx.stroke();
+      ctx.lineWidth = 1.8; ctx.strokeStyle = coul.bleu; ctx.stroke();
+    }
     const ch = creations.choisi && creations.dessines.find((o) => o.point.siret === creations.choisi);
     if (ch) { ctx.beginPath(); ctx.arc(ch.px, ch.py, 11, 0, 2 * Math.PI); ctx.lineWidth = 3; ctx.strokeStyle = coul.bleu; ctx.stroke(); }
   }
@@ -396,6 +415,7 @@ function signesCreation(x) {
   if (x.enseigne) s.push("enseigne");
   if (x.emp) s.push("salariés");
   if (x.d.includes("l")) s.push("local ouvert récemment");
+  x.sg.forEach((g) => s.push(SIGNAUX_CREA[g.code].signe + " (" + dateTexte(g.date) + ")"));
   return s.join(", ");
 }
 function prospectDeCreation(x) {
@@ -441,10 +461,13 @@ function construireCreations(el) {
   el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Afficher"),
     h("div", { class: "groupe-liste" },
       ligneCase("Seulement les nouvelles", f.nouvelles, (e) => { f.nouvelles = e.target.checked; changer(); }, fmt.format(ix.nouvelles), h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle"))),
+      ligneCase("Avec un signal récent", f.signaux, (e) => { f.signaux = e.target.checked; changer(); },
+        ix.signaux ? fmt.format(Object.values(ix.signaux).reduce((a, b) => a + b, 0)) : null, h("span", { class: "anneau-legende", "aria-hidden": "true" })),
       ligneCase("Avec des salariés", f.salaries, (e) => { f.salaries = e.target.checked; changer(); }),
       ligneCase("Profils écartés d'habitude", f.ecartees, (e) => { f.ecartees = e.target.checked; changer(); }, "SCI, holdings…"),
       ligneCase("Adresses de domiciliation", f.domiciliees, (e) => { f.domiciliees = e.target.checked; changer(); })),
-    h("p", { class: "aide" }, "Les nouvelles, marquées d'une étincelle, sont celles arrivées depuis le " + dateTexte(ix.depuis) + ".")));
+    h("p", { class: "aide" }, "Les nouvelles, marquées d'une étincelle, sont celles arrivées depuis le " + dateTexte(ix.depuis) + ". Un anneau bleu signale ce que les mises à jour ont révélé depuis six mois : un déménagement, un établissement de plus, des premiers salariés." +
+      (ix.signaux && Object.keys(ix.signaux).length ? " En ce moment : " + Object.entries(ix.signaux).filter(([k]) => SIGNAUX_CREA[k]).map(([k, n]) => fmt.format(n) + " " + (n > 1 ? SIGNAUX_CREA[k].plusieurs : SIGNAUX_CREA[k].un)).join(", ") + "." : ""))));
   const choixSection = h("select", { class: "saisie", "aria-label": "Secteur d'activité", "data-k": "secteur", onchange: (e) => { f.section = e.target.value; changer(); } },
     h("option", { value: "" }, "Tous les secteurs"), Object.keys(SECTIONS).map((k) => h("option", { value: k, selected: f.section === k ? "selected" : null }, SECTIONS[k])));
   el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Secteur d'activité"), choixSection));
@@ -503,6 +526,7 @@ function construireCreation(el, x) {
     ["Établissement", x.d.includes("s") ? "Siège" + (x.d.includes("l") ? ", local ouvert récemment" : "") : "Établissement secondaire" + (x.d.includes("l") ? ", ouvert récemment" : "")],
     ["SIRET", x.siret.replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, "$1 $2 $3 $4")]
   ];
+  x.sg.forEach((g) => lignes.push([SIGNAUX_CREA[g.code].titre, "repéré avec la mise à jour du " + dateTexte(g.date)]));
   if (x.dom) lignes.push(["À savoir", "Adresse partagée par de nombreuses jeunes entreprises : probablement une domiciliation"]);
   if (x.ec) lignes.push(["Profil", ECARTES_TEXTE[x.ec] + ", écarté d'habitude"]);
   ajouter(el, [
@@ -511,6 +535,8 @@ function construireCreation(el, x) {
       h("p", { class: "aide" }, [libelleNaf(x.naf), x.commune].filter(Boolean).join(", "))),
     x.nouvelle ? h("div", { class: "alerte nouvelle" }, h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle")),
       h("p", null, "Nouvelle : arrivée avec la mise à jour du " + dateTexte(creations.index.edition) + ".")) : null,
+    x.sg.length ? h("div", { class: "alerte bleue" }, h("span", { class: "anneau-legende", "aria-hidden": "true" }),
+      h("p", null, x.sg.map((g) => SIGNAUX_CREA[g.code].titre).join(", ") + " : un bon moment pour appeler (nouvelle adresse, nouveau site ou nouvelle équipe à équiper).")) : null,
     h("dl", { class: "infos" }, lignes.map(([a, b]) => [h("dt", null, a), h("dd", null, b)])),
     h("div", { class: "actions" }, deja
       ? h("button", { class: "btn btn-plein", type: "button", onclick: () => ouvrirFiche(deja) }, "Ouvrir sa fiche prospect")

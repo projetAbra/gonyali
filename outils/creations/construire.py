@@ -36,6 +36,7 @@ FORMAT = 1
 ZMAX = 16                  # les tuiles les plus fines (environ 600 m de côté)
 PAR_TUILE = 3000           # au-delà, une tuile se découpe en quatre
 SEUIL_DOMICILIATION = 10   # autant de jeunes entreprises à la même adresse : une adresse de domiciliation
+DUREE_SIGNAUX_MOIS = 6     # un déménagement, un nouvel établissement, des premiers salariés restent signalés six mois
 SIRENE = "5b7ffc618b4c4169d30727e0"   # data.gouv.fr : Base Sirene des entreprises et de leurs établissements
 GEOLOC = "61d5e2d372a52d9f9411ff88"   # data.gouv.fr : Géolocalisation des établissements du répertoire Sirene
 API_SIRENE = "https://api.insee.fr/api-sirene/3.11/siret"
@@ -43,8 +44,11 @@ GEOCODAGE = "https://data.geopf.fr/geocodage"
 SOURCE = "Insee, base Sirene des entreprises et de leurs établissements (Licence Ouverte 2.0)"
 
 COLONNES = ["siret", "nom", "enseigne", "naf", "creation", "lat", "lon", "adresse", "cp", "commune", "insee", "nature",
-            "tranche", "drapeaux", "ecarte", "apparition"]
+            "tranche", "drapeaux", "ecarte", "apparition", "signaux"]
 # drapeaux : e employeur, s siège, l local ouvert depuis la création, d adresse de domiciliation, c position au centre de la commune
+# signaux : ce que les mises à jour ont révélé, « code:AAAAMMJJ » séparés par des virgules (date de la mise à jour qui l'a vu),
+#           gardés six mois. t déménagement (un nouvel établissement remplace un ancien fermé), o ouverture d'un autre
+#           établissement, s premiers salariés.
 # ecarte : profil écarté d'habitude. i SCI et locations immobilières, h holding ou fonds, a association,
 #          p production d'électricité, v coursier ou vente à domicile.
 ECARTES_NAF = {"68.20A": "i", "68.20B": "i", "41.10D": "i", "70.10Z": "h", "64.20Z": "h", "64.30Z": "h", "66.30Z": "h",
@@ -395,7 +399,7 @@ def depuis_tuile(e):
         "creation": iso_de_compact(e["creation"]), "creation_et": "", "siege": "s" in d, "nature": e["nature"],
         "tranche": e["tranche"], "employeur": "e" in d, "adresse": e["adresse"], "cp": e["cp"], "commune": e["commune"],
         "insee": e["insee"], "lat": float(e["lat"]), "lon": float(e["lon"]), "lx": None, "ly": None, "commune_seule": "c" in d,
-        "local": "l" in d, "apparition": iso_de_compact(e["apparition"]),
+        "local": "l" in d, "apparition": iso_de_compact(e["apparition"]), "signaux": e.get("signaux", ""),
     }
 
 
@@ -576,8 +580,38 @@ def ecarte(x):
     return ECARTES_NAF.get(x["naf"], "")
 
 
+def lire_signaux(texte, garde):
+    """« t:20270102,s:20270116 » vers {code: date ISO}, sans ce qui est plus vieux que « garde »."""
+    res = {}
+    for morceau in (texte or "").split(","):
+        code, _, d = morceau.partition(":")
+        iso = iso_de_compact(d) if d else ""
+        if code and iso and iso >= garde:
+            res[code] = max(res.get(code, ""), iso)
+    return res
+
+
+def signaux(x, p, precedent, sirets_avant, sirets_actuels, edition):
+    """Ce que la comparaison avec l'édition précédente révèle sur un établissement, ajouté à ce qui était déjà connu."""
+    garde = moins_mois(edition, DUREE_SIGNAUX_MOIS)
+    s = lire_signaux(p.get("signaux", "") if p else x.get("signaux", ""), garde)
+    if precedent:
+        if p is None:
+            autres = sirets_avant.get(x["siret"][:9])
+            if autres:
+                # La société était déjà là : un établissement en remplace un autre fermé (déménagement), ou s'ajoute.
+                s["t" if any(a not in sirets_actuels for a in autres) else "o"] = edition
+        elif "e" not in p.get("drapeaux", "") and "e" in x["drapeaux"]:
+            s["s"] = edition
+    return ",".join("%s:%s" % (c, compact(d)) for c, d in sorted(s.items()))
+
+
 def assembler(lignes, precedent, edition, stock):
     """Signaux, domiciliation, date d'arrivée : les lignes prêtes à publier."""
+    sirets_avant = {}
+    for siret in precedent:
+        sirets_avant.setdefault(siret[:9], []).append(siret)
+    sirets_actuels = {x["siret"] for x in lignes}
     compte = {}
     for x in lignes:
         k = cle_adresse(x["adresse"], x["insee"])
@@ -601,6 +635,7 @@ def assembler(lignes, precedent, edition, stock):
         x["drapeaux"] = d
         x["ecarte"] = ecarte(x)
         p = precedent.get(x["siret"])
+        x["signaux"] = signaux(x, p, precedent, sirets_avant, sirets_actuels, edition)
         if p:
             x["apparition"] = iso_de_compact(p["apparition"]) or edition
         elif not precedent:
@@ -631,7 +666,7 @@ def publier(lignes, sortie, meta, naf08):
     index_tuiles, total = [], {"n": 0, "nv": 0}
     deps = {}
     for z, tx, ty, a, b in feuilles:
-        stats = [0, 0, 0, 0, 0]  # n, écartées, domiciliées (non écartées), nouvelles ciblables, nouvelles en tout
+        stats = [0, 0, 0, 0, 0, 0]  # n, écartées, domiciliées (non écartées), nouvelles ciblables, nouvelles en tout, ciblables avec un signal
         sl, so, texte = 0.0, 0.0, []
         for i in ordre[a:b]:
             x = lignes[i]
@@ -646,43 +681,51 @@ def publier(lignes, sortie, meta, naf08):
                 st[3] += 1
             if nouvelle:
                 st[4] += 1
+            ciblable_signal = bool(x.get("signaux")) and not x["ecarte"] and "d" not in x["drapeaux"]
+            if ciblable_signal:
+                st[5] += 1
             sl += x["lat"]
             so += x["lon"]
             texte.append("\t".join([x["siret"], x["nom"], x["enseigne"], x["naf"], compact(x["creation"]), "%.5f" % x["lat"], "%.5f" % x["lon"],
                                     x["adresse"], x["cp"], x["commune"], x["insee"], x["nature"], x["tranche"], x["drapeaux"], x["ecarte"],
-                                    compact(x["apparition"])]))
+                                    compact(x["apparition"]), x.get("signaux", "")]))
             dp = departement(x["insee"])
             if dp:
-                g = deps.setdefault(dp, {"s": [0, 0, 0, 0, 0], "lat": [], "lon": []})
+                g = deps.setdefault(dp, {"s": [0, 0, 0, 0, 0, 0], "lat": [], "lon": []})
                 g["s"][0] += 1
                 g["s"][1] += 1 if x["ecarte"] else 0
                 g["s"][2] += 1 if (not x["ecarte"] and "d" in x["drapeaux"]) else 0
                 g["s"][3] += 1 if (nouvelle and not x["ecarte"] and "d" not in x["drapeaux"]) else 0
                 g["s"][4] += 1 if nouvelle else 0
+                g["s"][5] += 1 if ciblable_signal else 0
                 g["lat"].append(x["lat"])
                 g["lon"].append(x["lon"])
         with gzip.open(os.path.join(site, "t", "%d-%d-%d.tsv.gz" % (z, tx, ty)), "wt", encoding="utf-8", compresslevel=9) as g:
             g.write("\n".join(texte) + "\n")
         n = b - a
-        index_tuiles.append([z, tx, ty] + stats + [round(sl / n, 4), round(so / n, 4)])
+        index_tuiles.append([z, tx, ty] + stats[:5] + [round(sl / n, 4), round(so / n, 4), stats[5]])
         total["n"] += n
         total["nv"] += stats[4]
     index_deps = []
     for dp, g in sorted(deps.items()):
         la, lo = np.array(g["lat"]), np.array(g["lon"])
-        index_deps.append([dp] + g["s"] + [round(float(np.median(la)), 4), round(float(np.median(lo)), 4),
-                                           round(float(np.percentile(la, 1)), 4), round(float(np.percentile(lo, 1)), 4),
-                                           round(float(np.percentile(la, 99)), 4), round(float(np.percentile(lo, 99)), 4)])
-    index = dict(meta, format=FORMAT, total=total["n"], nouvelles=total["nv"], colonnes=COLONNES,
-                 champsTuiles=["z", "x", "y", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon"],
-                 champsDeps=["code", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "sud", "ouest", "nord", "est"],
+        index_deps.append([dp] + g["s"][:5] + [round(float(np.median(la)), 4), round(float(np.median(lo)), 4),
+                                               round(float(np.percentile(la, 1)), 4), round(float(np.percentile(lo, 1)), 4),
+                                               round(float(np.percentile(la, 99)), 4), round(float(np.percentile(lo, 99)), 4), g["s"][5]])
+    signales = {}
+    for x in lignes:
+        for code in lire_signaux(x.get("signaux", ""), "0000-00-00"):
+            signales[code] = signales.get(code, 0) + 1
+    index = dict(meta, format=FORMAT, total=total["n"], nouvelles=total["nv"], signaux=signales, colonnes=COLONNES,
+                 champsTuiles=["z", "x", "y", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "signaux"],
+                 champsDeps=["code", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "sud", "ouest", "nord", "est", "signaux"],
                  tuiles=index_tuiles, deps=index_deps, source=SOURCE)
     with open(os.path.join(site, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(site, "naf.json"), "w", encoding="utf-8") as f:
         json.dump(naf08, f, ensure_ascii=False, separators=(",", ":"))
     taille = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(site) for f in fs)
-    dire("Publié :", total["n"], "entreprises,", total["nv"], "nouvelles,", len(index_tuiles), "tuiles,", round(taille / 1e6, 1), "Mo")
+    dire("Publié :", total["n"], "entreprises,", total["nv"], "nouvelles,", len(index_tuiles), "tuiles,", round(taille / 1e6, 1), "Mo ; signaux :", signales)
     return index
 
 

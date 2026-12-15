@@ -87,6 +87,8 @@ def jeu(edition):
         ("800000009", ul("800000009", d - dt.timedelta(days=20), denom="SANS POSITION"), [et("800000009", "00010", d - dt.timedelta(days=20), voie="INCONNUE")], False),
         ("800000010", ul("800000010", d - dt.timedelta(days=20), denom="NAF NOUVELLE", naf="99.99Y", naf25="99.99Y"),
          [et("800000010", "00010", d - dt.timedelta(days=20), naf="56.11Y", naf25="56.11Y")], True),  # code NAF 2025 seul
+        ("800000011", ul("800000011", d - dt.timedelta(days=150), denom="VA DEMENAGER"), [et("800000011", "00010", d - dt.timedelta(days=150), voie="DE L ANCIEN")], True),
+        ("800000012", ul("800000012", d - dt.timedelta(days=150), denom="VA S AGRANDIR"), [et("800000012", "00010", d - dt.timedelta(days=150), voie="DU PREMIER")], True),
     ]
     for i in range(12):  # douze sociétés à la même adresse : une adresse de domiciliation
         s = "70000%04d" % i
@@ -190,7 +192,13 @@ def principal():
         ets.append(et(s, "00010", d3 - dt.timedelta(days=1 + i % 20)))
         geo.append(dict(siret=s + "00010", x=None, y=None, qualite_xy=None, epsg=None, plg_code_commune=None))   # pas encore géolocalisée
         nouveaux.append(s + "00010")
-    ets = [dict(e, etatAdministratifEtablissement="F") if e["siret"] == "90000000100011" else e for e in ets]
+    ets = [dict(e, etatAdministratifEtablissement="F") if e["siret"] in ("90000000100011", "80000001100010") else e for e in ets]
+    # Les signaux : un déménagement (nouvel établissement, l'ancien fermé), un second établissement, des premiers salariés.
+    for siren, voie in (("800000011", "DU NOUVEAU"), ("800000012", "DU SECOND")):
+        ets.append(et(siren, "00028", d3 - dt.timedelta(days=10), voie=voie, siege=siren == "800000011"))
+        geo.append(dict(siret=siren + "00028", x=None, y=None, qualite_xy=None, epsg=None, plg_code_commune=None))
+    ets = [dict(e, trancheEffectifsEtablissement="01", caractereEmployeurEtablissement="O") if e["siret"] == "90000000300011" else e for e in ets]
+    uls = [dict(u, trancheEffectifsUniteLegale="01", caractereEmployeurUniteLegale="O") if u["siren"] == "900000003" else u for u in uls]
     ets = [dict(e, libelleVoieEtablissement="DU DEPART") if e["siret"] == "90000000200011" else e for e in ets]
     f3 = [os.path.join(RACINE, n) for n in ("ul3.parquet", "et3.parquet", "geo3.parquet")]
     ecrire(uls, f3[0], TYPES_UL)
@@ -205,7 +213,18 @@ def principal():
         assert l3[s]["apparition"] == "20270102" and "c" in l3[s]["drapeaux"], l3[s]   # nouvelles, au centre de la commune hors réseau
     gardee = l3["90000000000011"]
     assert gardee["apparition"] == l1["90000000000011"]["apparition"], "une entreprise déjà là garde sa date d'arrivée"
-    assert index3["nouvelles"] == 40, index3["nouvelles"]
+    assert index3["nouvelles"] == 42, index3["nouvelles"]   # les 40 créations, et les deux établissements ouverts par des sociétés déjà là
+    # Les signaux du mois, datés de l'édition qui les a vus ; rien ailleurs.
+    assert l3["80000001100028"]["signaux"] == "t:20270102", l3["80000001100028"]
+    assert "80000001100010" not in l3
+    assert l3["80000001200028"]["signaux"] == "o:20270102" and l3["80000001200010"]["signaux"] == "", (l3["80000001200028"], l3["80000001200010"])
+    assert l3["90000000300011"]["signaux"] == "s:20270102" and "e" in l3["90000000300011"]["drapeaux"], l3["90000000300011"]
+    autres = [s for s, x in l3.items() if x["signaux"] and s not in ("80000001100028", "80000001200028", "90000000300011")]
+    assert not autres, autres[:5]
+    assert index3["signaux"] == {"o": 1, "s": 1, "t": 1}, index3["signaux"]
+    k = index3["champsTuiles"].index("signaux")
+    assert sum(t[k] for t in index3["tuiles"]) == 3, [t[k] for t in index3["tuiles"]]
+    assert all(x["signaux"] == "" for x in l1.values()) and all(x["signaux"] == "" for x in l_r.values()), "pas de signal sans changement"
     assert l3["90000000200011"]["adresse"].endswith("du Depart"), l3["90000000200011"]
     # Les créations d'il y a plus de deux ans au 2 janvier 2027 sont sorties.
     assert all(x["creation"] >= "20250102" for x in l3.values())

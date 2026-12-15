@@ -1,7 +1,8 @@
 /* L'organisation de l'espace : les régions, les équipes et leurs membres, les postes et les directeurs régionaux.
    Tout le monde voit l'organisation ; chacun règle ce qui est à son niveau : la direction BU tout l'espace,
    un directeur régional les équipes de ses régions, un manager son équipe. Le serveur applique les mêmes règles.
-   Le périmètre choisit ce que montrent le phoning, l'agenda et le pilotage : toute la BU, une région, une équipe. */
+   Le périmètre choisit ce que montrent les prospects, le phoning, l'agenda et le pilotage : toute la BU, une région,
+   une équipe. Les prospects suivent en plus le périmètre géographique de chaque équipe (05d-perimetres.js). */
 
 /* ---------- Le périmètre ---------- */
 const perimetre = { cle: "" };   // « bu », « r:* » (mes régions), « r:<id> », « e:<id> » ; vide : celui par défaut
@@ -39,6 +40,8 @@ function choisirPerimetre(cle) {
   perimetre.cle = cle;
   stock.ecrire("perimetre", cle);
   agendaUi.dessine = "";
+  majSelectionPerimetre();
+  cadrerPerimetre();
   recalculer("perimetre");
 }
 // Le choix du périmètre, en tête des espaces qui en dépendent : seulement s'il y a plusieurs possibilités.
@@ -204,9 +207,16 @@ function ouvrirOrganisation() {
         const l = lienEquipe(partage.espace.code, e.id);
         toast((await copierTexte(l)) ? "Lien d'invitation de l'équipe « " + e.nom + " » copié : qui le suit y entre en arrivant." : l);
       } }, icone("lien"), "Lien d'invitation"));
+      // Le périmètre de l'équipe : ce que couvre l'agence, et donc la sélection de ses membres.
+      const t = territoireDe(e.id);
+      const perim = h("div", { class: "perimetre-equipe" }, icone("cible"),
+        h("p", null, t ? "Périmètre : " + texteZonePerimetre(t.zone) + "." : "Pas de périmètre : l'équipe voit tous les prospects de l'espace."),
+        t ? h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => voirPerimetreEquipe(e) }, "Voir sur la carte") : null,
+        gere ? h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPerimetreEquipe(e) }, t ? "Modifier" : "Définir le périmètre") : null);
       return h("div", { class: "carte-equipe", "data-equipe": e.id },
         h("div", { class: "entete-equipe" }, h("h4", null, e.nom),
           h("span", { class: "aide" }, pluriel(membres.length, "membre", "membres") + (managers.length ? ", " + (managers.length > 1 ? "managers : " : "manager : ") + enListe(managers.map((m) => m.nom)) : ""))),
+        perim,
         membres.length ? h("div", { class: "groupe-liste" }, membres.map(ligneMembre)) : h("p", { class: "aide" }, "Aucun membre pour l'instant."),
         actions.length ? h("div", { class: "actions", style: { justifyContent: "flex-start" } }, actions) : null);
     };

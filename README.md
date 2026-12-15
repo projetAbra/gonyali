@@ -45,6 +45,8 @@ Un espace sert toute une BU : tout le monde partage la même base (un rendez-vou
 - La direction BU (administrateur ou directeur BU) règle tout l'espace ; un directeur régional les équipes de ses régions, leurs membres et ceux qui n'ont pas encore d'équipe ; un manager son équipe. Les IC et les téléprospecteurs appellent, prennent les rendez-vous et suivent leurs propres chiffres.
 - Les campagnes, objectifs, territoires, réglages et vues partagées portent l'équipe qu'ils concernent : seul qui gère cette équipe peut les modifier. Le serveur refuse le reste, quoi que l'appareil envoie.
 - Le phoning, l'agenda et le pilotage de l'encadrement suivent un périmètre : toute la BU, une région ou une équipe, selon le niveau.
+- Chaque agence a un périmètre géographique : un temps de route ou un rayon autour de son adresse, des départements, ou une zone tracée sur la carte. La sélection de ses membres le suit ; la direction BU voit toute la BU (la carte s'ouvre sur la France), la répartition par agence et ce qu'aucun périmètre ne couvre. Le contour d'un temps de route est calculé une fois par l'IGN et partagé avec l'équipe.
+- L'administrateur renomme l'espace depuis sa fenêtre.
 
 ## Utiliser
 
@@ -72,6 +74,7 @@ node tests/fabriquer_exports.mjs /tmp/gonyali-essais
 python3 tests/parcours.py /tmp/gonyali-captures
 python3 tests/equipe.py
 python3 tests/organisation.py
+python3 tests/perimetres.py
 python3 tests/prospects_plus.py
 python3 tests/serveur.py
 python3 tests/complements.py
@@ -80,7 +83,7 @@ python3 tests/creations_chaine.py
 python3 tests/creations_carte.py
 ```
 
-Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct, postes et organisation) ; `organisation.py` fait travailler la direction BU, un directeur régional, un manager et un IC arrivé par le lien de son équipe ; `prospects_plus.py` vérifie la recherche en phrase, les vues enregistrées, le tableau et le défilement de la liste ; `serveur.py` charge `serveur/schema.sql` dans un PostgreSQL jetable et vérifie les droits de chaque niveau ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
+Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct, postes et organisation) ; `organisation.py` fait travailler la direction BU, un directeur régional, un manager et un IC arrivé par le lien de son équipe ; `perimetres.py` donne un périmètre à deux agences et vérifie la sélection de la direction, d'un IC et d'une manager, le contour calculé pour un périmètre posé dans la base, le nom de l'espace ; `prospects_plus.py` vérifie la recherche en phrase, les vues enregistrées, le tableau et le défilement de la liste ; `serveur.py` charge `serveur/schema.sql` dans un PostgreSQL jetable et vérifie les droits de chaque niveau ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
 
 ## Services et licences
 

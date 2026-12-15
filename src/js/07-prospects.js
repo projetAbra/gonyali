@@ -116,7 +116,7 @@ function rendreProspects() {
     u.pret = true;
   }
   if (document.activeElement !== u.champ && u.champ.value !== f.texte) u.champ.value = f.texte;
-  const sel = etat.selection, total = etat.prospects.length;
+  const sel = etat.selection, total = totalDuPerimetre();
   anim.compteur(u.rouleau, sel.length);
   u.legende.textContent = fr((sel.length > 1 ? "prospects dans la sélection" : "prospect dans la sélection") + (sel.length !== total ? ", sur " + fmt.format(total) : ""));
   const nonPlaces = sel.filter((p) => p.lat === null).length;
@@ -138,6 +138,9 @@ function rendreProspects() {
     r.appendChild(h("div", { class: "alerte bleue" }, icone("telephone"), h("p", null, "Seulement la campagne « " + (c ? c.nom : "supprimée") + " »."),
       h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.campagne = ""; recalculer(); } }, "Retirer")));
   }
+  // Le périmètre : celui de son équipe, ou celui que l'encadrement choisit (toute la BU, une région, une équipe).
+  const perim = blocPerimetre();
+  if (perim) r.appendChild(perim);
   // Les vues enregistrées : un geste pour revenir à une sélection.
   r.appendChild(blocVues());
   // La zone.
@@ -227,7 +230,7 @@ function construireFiltres(el) {
   const changer = () => { listeMax = 50; recalculer(); };
   const ligneCase = (texte, coche, fn, nb, avant) => h("label", { class: "ligne" }, h("input", { type: "checkbox", checked: coche, onchange: fn, "data-k": "c:" + texte }), avant || null, h("span", null, texte), nb !== undefined ? h("span", { class: "fin" }, fmt.format(nb)) : null);
   const section = (titre, contenu) => h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, titre), contenu);
-  ajouter(el, [h("div", { class: "entete-vue" }, h("h2", null, "Filtres"), h("p", { class: "aide" }, pluriel(etat.selection.length, "prospect retenu", "prospects retenus") + " sur " + fmt.format(etat.prospects.length) + "."))]);
+  ajouter(el, [h("div", { class: "entete-vue" }, h("h2", null, "Filtres"), h("p", { class: "aide" }, pluriel(etat.selection.length, "prospect retenu", "prospects retenus") + " sur " + fmt.format(totalDuPerimetre()) + "."))]);
   el.appendChild(section("Créées depuis moins de", h("div", { class: "puces" }, AGES.map(([m, t]) => puce(t, f.age === m, () => { f.age = f.age === m ? null : m; changer(); })))));
   el.appendChild(section("Priorité", h("div", { class: "puces" },
     puce("Haute", f.niveau === "haute", () => { f.niveau = f.niveau === "haute" ? "" : "haute"; changer(); }),

@@ -73,7 +73,7 @@ const etat = {
   agenda: { commercial: "", date: "" }
 };
 function filtresVides() {
-  return { texte: "", age: null, niveau: "", coord: "", statuts: [], sections: [], effectifs: [], departements: [], communes: [], tranches: [], prioritaires: false, masquer: true, groupe: "", rappels: false, campagne: "", responsable: "" };
+  return { texte: "", age: null, niveau: "", coord: "", statuts: [], sections: [], effectifs: [], departements: [], communes: [], tranches: [], prioritaires: false, masquer: true, groupe: "", rappels: false, campagne: "", responsable: "", horsPerimetre: false };
 }
 etat.filtres = filtresVides();
 const ecouteurs = new Set();
@@ -85,6 +85,7 @@ function recalculer(raison) {
   calculEnAttente = requestAnimationFrame(() => {
     const raisons = raisonsEnAttente;
     raisonsEnAttente = new Set();
+    majSelectionPerimetre();
     etat.selection = etat.prospects.filter(passe);
     trier(etat.selection);
     ecouteurs.forEach((fn) => fn(raisons));
@@ -148,6 +149,9 @@ function marquerPrioritaires() {
 
 function passe(p) {
   const f = etat.filtres, e = etatDe(p);
+  // Le périmètre de l'équipe (ou celui que l'encadrement a choisi) ; « hors périmètre » montre ce qu'aucune équipe ne couvre.
+  if (f.horsPerimetre) { if (equipesDuProspect(p).length) return false; }
+  else if (selectionPerimetre && !dansLaSelectionDuPerimetre(p)) return false;
   if (f.masquer && (STATUTS_FERMES.includes(e.statut) || exclu(p))) return false;
   if (f.statuts.length && !f.statuts.includes(e.statut || "")) return false;
   if (f.rappels && !(e.statut === "rappeler" && e.rappel && e.rappel <= aujourdhui())) return false;
@@ -172,7 +176,7 @@ function passe(p) {
 }
 function nbFiltresActifs() {
   const f = etat.filtres;
-  return [f.age, f.niveau, f.coord, f.prioritaires, f.groupe, f.rappels, f.campagne].filter(Boolean).length
+  return [f.age, f.niveau, f.coord, f.prioritaires, f.groupe, f.rappels, f.campagne, f.horsPerimetre].filter(Boolean).length
     + [f.statuts, f.sections, f.effectifs, f.departements, f.communes, f.tranches].filter((l) => l.length).length + (f.masquer ? 0 : 1);
 }
 function dansZone(p) {
@@ -526,6 +530,8 @@ async function toutEffacer(garderPartage) {
   etat.zone = null; etat.groupes = null; etat.exemple = false; etat.filtres = filtresVides();
   etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.journees = {}; etat.agenda = { commercial: "", date: "" };
   idsCampagne.clear();
+  // Les vues et les périmètres d'un espace ne passent pas dans un autre.
+  vuesEnregistrees = []; territoires = {}; versionTerritoires++; selectionPerimetre = null;
 }
 
 /* ---------- Les listes annexes : communes prioritaires, entreprises à exclure ---------- */

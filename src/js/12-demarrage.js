@@ -238,8 +238,12 @@ function ouvrirApp(vague) {
     carte.map.invalidateSize();
     feuille.monter("moitie", true);
     anim.pouce($("#pouce"), $("#o-" + ongletActuel), true);
+    majSelectionPerimetre();
     etat.selection = etat.prospects.filter(passe); trier(etat.selection);
-    if (etat.prospects.some((p) => p.lat !== null)) {
+    // La carte s'ouvre sur le périmètre en cours (la France pour toute la BU), sinon sur les prospects.
+    const cadre = cadreDuPerimetre();
+    if (cadre) carte.map.fitBounds(cadre, carte.marges());
+    else if (etat.prospects.some((p) => p.lat !== null)) {
       const b = L.latLngBounds(etat.prospects.filter((p) => p.lat !== null).map((p) => [p.lat, p.lon]));
       carte.map.fitBounds(b.pad(.08), carte.marges());
     }
@@ -269,7 +273,7 @@ function appliquerTheme(t) {
   document.documentElement.dataset.theme = theme;
   const meta = $("meta[name=theme-color]");
   if (meta) meta.setAttribute("content", theme === "light" ? "#f5f5f7" : "#000000");
-  if (appPrete) { carte.lireCouleurs(); carte.recolorer(); agendaUi.dessine = ""; rendreOnglet(false); }
+  if (appPrete) { carte.lireCouleurs(); carte.recolorer(); dessinerPerimetres(); agendaUi.dessine = ""; rendreOnglet(false); }
 }
 
 /* ---------- Le menu ---------- */
@@ -600,6 +604,7 @@ async function demarrer() {
   });
   const deja = await chargerTout();
   await chargerVues();
+  await chargerTerritoires();
   const couche = (await stock.lire("creations")) || {};
   if (deja) {
     ouvrirApp(false);
@@ -613,7 +618,7 @@ async function demarrer() {
     $("#accueil").hidden = false;
     requestAnimationFrame(accueilScene);
   }
-  if (partageActif()) reprendrePartage();
+  if (partageActif()) { reprendrePartage(); assurerContoursBientot(); }
   if (invitation) setTimeout(() => ouvrirEspace("rejoindre", invitation), deja ? 400 : 900);
   repriseRadar();
 }

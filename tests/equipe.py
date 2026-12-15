@@ -303,7 +303,23 @@ class FauxSupabase:
         if nom == "nouveau_code":
             self.espaces[esp]["code"] = "NOUVEAUCODE2"
             return 200, "NOUVEAUCODE2"
+        if nom == "renommer_espace":
+            if m["role"] != "admin":
+                return refuse("Réservé à l'administrateur de l'espace")
+            if not 1 <= len((p.get("p_nom") or "").strip()) <= 80:
+                return 400, {"code": "22023", "message": "Le nom doit faire entre 1 et 80 caractères"}
+            self.espaces[esp]["nom"] = p["p_nom"].strip()
+            return 200, None
         return 404, {"message": "fonction inconnue " + nom}
+
+    # Un objet écrit directement dans la base (comme un réglage fait en SQL) : il part vers les appareils au prochain tirage.
+    def poser(self, esp, type_, cle, donnees, par):
+        self.tx += 1
+        self.n += 1
+        t = self.maintenant()
+        self.objets[(esp, type_, cle)] = {"donnees": dict(donnees, _supprime=False), "temps": {k: t for k in list(donnees) + ["_supprime"]},
+                                          "par": par, "tx": self.tx, "n": self.n}
+        self.signaler(esp, 1)
 
     # -- l'organisation : qui gère quoi (comme le serveur)
     @staticmethod
@@ -477,7 +493,7 @@ def main():
         a.locator("#b-equipe").click()
         dlg = a.locator("#dialogue")
         dlg.get_by_role("group", name="Comment entrer dans l'espace").get_by_role("button", name=re.compile(r"Créer l.espace")).click()
-        dlg.get_by_label(re.compile(r"Nom de l.équipe")).fill("Équipe essai")
+        dlg.get_by_label(re.compile(r"Nom de l.espace")).fill("Équipe essai")
         dlg.get_by_label("Votre prénom").fill("Serhat")
         dlg.get_by_label("E-mail").fill("serhat@exemple.fr")
         dlg.get_by_label("Mot de passe").fill("motdepasse-1")

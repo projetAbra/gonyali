@@ -61,7 +61,7 @@ def main():
         a.locator("#b-equipe").click()
         dlg = a.locator("#dialogue")
         dlg.get_by_role("group", name="Comment entrer dans l'espace").get_by_role("button", name=re.compile(r"Créer l.espace")).click()
-        dlg.get_by_label(re.compile(r"Nom de l.équipe")).fill("BU essai")
+        dlg.get_by_label(re.compile(r"Nom de l.espace")).fill("BU essai")
         dlg.get_by_label("Votre prénom").fill("Serhat")
         expect(dlg.get_by_label("Votre poste")).to_have_value("directeur_bu")
         dlg.get_by_label("E-mail").fill("serhat@exemple.fr")

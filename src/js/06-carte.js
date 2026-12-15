@@ -21,7 +21,7 @@ const carte = {
     this.couchePoints = L.layerGroup().addTo(m);
     this.lireCouleurs();
     const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
-    if (mq && mq.addEventListener) mq.addEventListener("change", () => { this.lireCouleurs(); this.recolorer(); });
+    if (mq && mq.addEventListener) mq.addEventListener("change", () => { this.lireCouleurs(); this.recolorer(); dessinerPerimetres(); });
     m.on("click", (e) => this.clic(e));
   },
   lireCouleurs() {

@@ -139,7 +139,7 @@ function reserveEncadrement(quoi) {
 /* ---------- La mémoire de l'appareil ---------- */
 function etatPartageAGarder() {
   return { session: partage.session, espace: partage.espace, curseur: partage.curseur, decalage: partage.decalage, membres: partage.membres, derniere: partage.derniere,
-    agendas: Object.fromEntries(partage.agendas), org: partage.org };
+    agendas: Object.fromEntries(partage.agendas), org: partage.org, typesConnus: partage.typesConnus || "" };
 }
 function sauverPartageMaintenant() { return stock.ecrire("partage", etatPartageAGarder()); }
 const sauverPartage = plusTard(sauverPartageMaintenant, 400);
@@ -180,6 +180,7 @@ function valeursLocales(type, cle) {
     case "import": { const i = etat.imports.find((x) => x.id === cle); return i ? Object.assign({}, i) : null; }
     case "liste": return cle === "prioritaires" || cle === "exclusions" ? { valeur: etat[cle] || null } : null;
     case "vue": { const v = vueDeCle(cle); return v ? copieProfonde(v) : null; }
+    case "territoire": return valeursTerritoire(cle);
     case "verrou": return partage.verrous.get(cle) || null;
     case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
@@ -600,6 +601,7 @@ function apresReception() {
   if (r.agenda || r.equipe) { agendaUi.plans.clear(); agendaUi.dessine = ""; enregistrerAgenda(); }
   if (r.imports) stock.ecrire("imports", etat.imports);
   if (r.listes) enregistrerReglages();
+  if (r.territoires) { versionTerritoires++; assurerContoursBientot(); }
   if (!appPrete || $("#app").hidden) {
     if (etat.prospects.length || etat.rdvs.length || etat.campagnes.length) { ouvrirApp(true); placerRdvs(); }
     return;
@@ -609,6 +611,7 @@ function apresReception() {
   if (r.etats || r.fiches || r.verrous || r.listes) recalculer("etat");
   if (r.campagnes) recalculer("campagnes");
   if (r.vues) recalculer("vues");
+  if (r.territoires) recalculer("perimetre");
   if (r.agenda || r.equipe) { recalculer("agenda"); placerRdvs(); }
   if (typeof rafraichirAppels === "function") rafraichirAppels(r);
   indiquerPartage();
@@ -791,7 +794,7 @@ function finProgression() {
 // Un poste qui change (attribué par l'administrateur, ou choisi) : l'interface suit tout de suite.
 function posteChange(ancien, connu) {
   if (connu && ancien !== partage.espace.poste) toast(partage.espace.poste ? "Votre poste : " + nomPoste(partage.espace.poste) + "." : "Votre poste est à préciser.");
-  if (appPrete && !$("#app").hidden) { recalculer("etat"); rendreOnglet(false); }
+  if (appPrete && !$("#app").hidden) { recalculer("etat"); recalculer("perimetre"); rendreOnglet(false); }
 }
 // Le choix d'un poste : les postes de terrain, de VAD et d'appel d'abord, l'encadrement ensuite.
 function selectPoste(valeur, o) {
@@ -831,14 +834,14 @@ async function actualiserMembres() {
   const x = await appelRpc("infos_espace", { p_espace: partage.espace.id });
   if (!x) { sortirDeLEspace("Vous ne faites plus partie de l'espace « " + partage.espace.nom + " ». Vos données restent sur cet appareil."); return null; }
   // Ce qui change l'interface : mon rôle, mon poste, mon équipe, mes régions, l'organisation et les membres.
-  const signature = () => [partage.espace.role, partage.espace.poste || "", partage.espace.equipe || "", (partage.espace.regions || []).join(","),
+  const signature = () => [partage.espace.nom, partage.espace.role, partage.espace.poste || "", partage.espace.equipe || "", (partage.espace.regions || []).join(","),
     JSON.stringify(partage.org), JSON.stringify(partage.membres.map((m) => [m.id, m.nom, m.role, m.poste, m.poste_demande, m.equipe, m.regions]))].join("|");
   const avant = signature(), ancienPoste = partage.espace.poste || "", connu = !!partage.espace.posteConnu;
   partage.membres = x.membres || [];
   Object.assign(partage.espace, { nom: x.nom, role: x.role, code: x.code || "", nomMembre: x.nom_membre || partage.espace.nomMembre,
     poste: x.poste || "", posteDemande: x.poste_demande || "", posteConnu: true, equipe: x.equipe || "", regions: Array.isArray(x.regions) ? x.regions : [] });
   partage.org = { regions: Array.isArray(x.org_regions) ? x.org_regions : [], equipes: Array.isArray(x.org_equipes) ? x.org_equipes : [] };
-  if (avant !== signature()) posteChange(ancienPoste, connu);
+  if (avant !== signature()) { versionTerritoires++; posteChange(ancienPoste, connu); assurerContoursBientot(); }
   recalerHorloge(x.maintenant, Date.now(), Date.now());
   sauverPartage();
   indiquerPartage();
@@ -883,7 +886,8 @@ async function entrerDansEspace(espace, ancienEspace) {
     if (choix === "equipe") await toutEffacer(true);
     else ajouterLocal = true;
   }
-  if (!meme) { partage.curseur = null; partage.agendas.clear(); }
+  if (!meme) { partage.curseur = null; partage.agendas.clear(); partage.typesConnus = typesLus(); }
+  else verifierTypesConnus();
   await sauverPartageMaintenant();
   indiquerPartage("reception");
   try { await actualiserMembres(); } catch (e) { gererErreurPartage(e); }
@@ -975,7 +979,7 @@ async function ouvrirEspace(mode, code) {
   const zone = h("div", { style: { display: "grid", gap: "12px" } });
   const seg = h("div", { class: "segments", role: "group", "aria-label": "Comment entrer dans l'espace" });
   const champs = {
-    nomEspace: champTexte("Nom de l'équipe", { placeholder: "Par exemple : Équipe Normandie", autocomplete: "organization", maxlength: 80 }),
+    nomEspace: champTexte("Nom de l'espace", { placeholder: "Par exemple : BU France", autocomplete: "organization", maxlength: 80 }),
     code: champTexte("Code d'invitation", { placeholder: "XXXX-XXXX-XXXX", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", value: code ? codeLisible(code) : "" }),
     nom: champTexte("Votre prénom", { placeholder: "Tel qu'il apparaîtra à l'équipe", autocomplete: "given-name", maxlength: 60 }),
     email: champTexte("E-mail", { type: "email", placeholder: "prenom.nom@entreprise.fr", autocomplete: "email", inputmode: "email" }),
@@ -1009,7 +1013,7 @@ async function ouvrirEspace(mode, code) {
   dessiner();
   const valeur = (k) => champs[k].i.value.trim();
   const verifier = () => {
-    if (choix === "creer" && !valeur("nomEspace")) return "Donnez un nom à l'espace de l'équipe.";
+    if (choix === "creer" && !valeur("nomEspace")) return "Donnez un nom à l'espace.";
     if (choix === "rejoindre" && valeur("code").replace(/[^A-Za-z0-9]/g, "").length !== 12) return "Le code d'invitation compte 12 caractères.";
     if (choix !== "connexion" && !valeur("nom")) return "Indiquez votre prénom.";
     if (choix === "rejoindre" && !champs.poste.i.value) return "Choisissez votre poste.";
@@ -1096,8 +1100,12 @@ async function ouvrirEspaceConnecte() {
         h("button", { class: "btn btn-plein btn-petit", type: "button", onclick: async () => { toast((await copierTexte(lienInvitation(esp.code))) ? "Lien d'invitation copié." : lienInvitation(esp.code)); } }, icone("lien"), "Copier le lien d'invitation"),
         navigator.share ? h("button", { class: "btn btn-petit", type: "button", onclick: () => navigator.share({ title: "Espace d'équipe " + esp.nom, text: "Rejoignez l'espace « " + esp.nom + " » sur " + NOM_OUTIL + " :", url: lienInvitation(esp.code) }).catch(() => {}) }, "Partager") : null,
         admin ? h("button", { class: "btn btn-petit", type: "button", onclick: () => fermer({ action: "code" }) }, "Nouveau code") : null)) : null;
+    // Le nom de l'espace : l'administrateur le change pour toute l'équipe.
+    const nomEspaceChamp = admin ? h("input", { class: "saisie", value: esp.nom, maxlength: 80, "aria-label": "Nom de l'espace" }) : null;
     return h("div", { style: { display: "grid", gap: "16px" } },
       h("p", { class: "alerte " + (["erreur", "session"].includes(partage.statut) ? "rouge" : partage.statut === "hors-ligne" ? "" : "bleue") }, icone(partage.statut === "hors-ligne" ? "info" : "groupe"), h("span", null, statutTexte())),
+      admin ? h("label", { class: "champ" }, h("span", null, "Nom de l'espace"), h("div", { style: { display: "flex", gap: "8px" } }, nomEspaceChamp,
+        h("button", { class: "btn btn-petit", type: "button", onclick: () => { const n = nomEspaceChamp.value.trim(); if (n && n !== esp.nom) fermer({ action: "renommer", nom: n }); } }, "Renommer"))) : null,
       h("label", { class: "champ" }, h("span", null, "Votre prénom dans l'espace"), h("div", { style: { display: "flex", gap: "8px" } }, monNomChamp,
         h("button", { class: "btn btn-petit", type: "button", onclick: () => { const n = monNomChamp.value.trim(); if (n && n !== monNom()) fermer({ action: "nom", nom: n }); } }, "Enregistrer"))),
       zonePoste,
@@ -1118,6 +1126,11 @@ async function ouvrirEspaceConnecte() {
         await partageEnvoyer(); await partageTirer();
         toast(partage.statut === "ok" ? "L'espace est à jour." : "Synchronisation : " + (partage.message || "réessayez dans un instant."));
         return;
+      case "renommer":
+        await appelRpc("renommer_espace", { p_espace: esp.id, p_nom: choix.nom });
+        esp.nom = choix.nom; sauverPartage(); indiquerPartage();
+        toast("L'espace s'appelle maintenant « " + choix.nom + " ».");
+        break;
       case "nom":
         await appelRpc("changer_mon_nom", { p_espace: esp.id, p_nom: choix.nom });
         esp.nomMembre = choix.nom; sauverPartage();
@@ -1182,6 +1195,7 @@ async function chargerPartage() {
     partage.session = g.session; partage.espace = g.espace || null; partage.curseur = g.curseur || null;
     partage.decalage = g.decalage || 0; partage.membres = g.membres || []; partage.derniere = g.derniere || 0;
     if (g.org && Array.isArray(g.org.regions) && Array.isArray(g.org.equipes)) partage.org = g.org;
+    partage.typesConnus = g.typesConnus || "";
     if (g.agendas && typeof g.agendas === "object") Object.entries(g.agendas).forEach(([k, v]) => { if (v && +v.lu) partage.agendas.set(k, { lu: +v.lu, par: v.par || "" }); });
   }
   const s = await stock.lire("partage-sortants");
@@ -1219,8 +1233,19 @@ function preparerPartage() {
     } catch (e) { /* rien */ }
   });
 }
+// Une version qui lit de nouveaux types d'objets (vues, périmètres…) reprend l'espace depuis le début, une fois :
+// l'ancienne version les avait reçus sans les lire, et le curseur était passé dessus.
+function typesLus() { return Object.keys(APPLIQUER).sort().join(","); }
+function verifierTypesConnus() {
+  const sig = typesLus();
+  if (partage.typesConnus === sig) return;
+  if (partage.curseur) partage.curseur = null;
+  partage.typesConnus = sig;
+  sauverPartage();
+}
 async function reprendrePartage() {
   if (!partageActif()) return;
+  verifierTypesConnus();
   direct.ouvrir();
   partageEnvoyer();
   await partageTirer();

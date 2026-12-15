@@ -193,6 +193,37 @@ function secteurs(points, n) {
   return groupes;
 }
 
+// Une géométrie allégée (Douglas-Peucker, tolérance en degrés, environ 70 m par défaut) et arrondie au mètre : le contour
+// d'un temps de route reste fidèle et se partage sans peser. Un anneau qui deviendrait dégénéré garde ses points.
+function simplifierAnneau(a, tol) {
+  const n = a.length;
+  if (n <= 8) return a.map((c) => [Math.round(c[0] * 1e5) / 1e5, Math.round(c[1] * 1e5) / 1e5]);
+  const garder = new Uint8Array(n), t2 = tol * tol, pile = [[0, n - 1]];
+  garder[0] = 1; garder[n - 1] = 1;
+  while (pile.length) {
+    const [i, j] = pile.pop();
+    const ax = a[i][0], ay = a[i][1], dx = a[j][0] - ax, dy = a[j][1] - ay, l = dx * dx + dy * dy;
+    let max = 0, k = -1;
+    for (let m = i + 1; m < j; m++) {
+      const px = a[m][0] - ax, py = a[m][1] - ay;
+      const t = l ? Math.max(0, Math.min(1, (px * dx + py * dy) / l)) : 0;
+      const qx = px - t * dx, qy = py - t * dy, d = qx * qx + qy * qy;
+      if (d > max) { max = d; k = m; }
+    }
+    if (k > 0 && max > t2) { garder[k] = 1; pile.push([i, k], [k, j]); }
+  }
+  const r = [];
+  for (let m = 0; m < n; m++) if (garder[m]) r.push([Math.round(a[m][0] * 1e5) / 1e5, Math.round(a[m][1] * 1e5) / 1e5]);
+  return r.length >= 4 ? r : a;
+}
+function simplifierGeometrie(g, tol) {
+  const t = tol || 0.0007;
+  if (!g) return g;
+  if (g.type === "Polygon") return { type: "Polygon", coordinates: g.coordinates.map((a) => simplifierAnneau(a, t)) };
+  if (g.type === "MultiPolygon") return { type: "MultiPolygon", coordinates: g.coordinates.map((p) => p.map((a) => simplifierAnneau(a, t))) };
+  return g;
+}
+
 // L'enveloppe convexe d'un groupe (pour dessiner un secteur).
 function enveloppe(pts) {
   const p = pts.map((x) => [x[1], x[0]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);

@@ -16,7 +16,7 @@ const affichage = {
     this.pret = true;
     this.couche = new CoucheBulles().addTo(carte.map);
     carte.map.on("moveend zoomend resize", () => this.maj());
-    quandChange((r) => { if (r.has("filtres") || r.has("zone") || r.has("import") || r.has("placement") || r.has("etat") || r.has("ouverture") || r.has("campagnes")) this.maj(); });
+    quandChange((r) => { if (r.has("filtres") || r.has("zone") || r.has("import") || r.has("placement") || r.has("etat") || r.has("ouverture") || r.has("campagnes") || r.has("perimetre")) this.maj(); });
     this.appliquer();
   },
   maj() { cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => this.appliquer()); },

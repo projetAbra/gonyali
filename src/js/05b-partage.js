@@ -70,37 +70,71 @@ function membreDe(idOuNom) {
 
 /* ---------- L'organisation : régions, équipes, et qui gère quoi ----------
    La direction BU (administrateur ou directeur BU) gère tout l'espace ; un directeur régional les équipes de ses régions ;
-   un manager son équipe. Les IC et les téléprospecteurs ne gèrent rien. Le serveur applique les mêmes règles. */
+   un manager son équipe. Les IC et les téléprospecteurs ne gèrent rien. Une même personne peut cumuler des missions :
+   un directeur BU qui dirige aussi deux régions et manage deux équipes, un manager qui a deux équipes. Ce qu'elle gère
+   est la réunion de ses missions. Le serveur applique les mêmes règles. */
 function niveauDe(role, poste) {
   if (role === "admin" || poste === "directeur_bu") return "bu";
   if (poste === "directeur_regional") return "region";
   if (poste === "manager_commercial" || poste === "manager_vad" || poste === "manager_tmk") return "equipe";
   return "";
 }
+// Le niveau avec les missions : le poste, relevé par les régions dirigées et les équipes managées.
+function niveauMissions(role, poste, regions, equipes) {
+  const n = niveauDe(role, poste);
+  if (n === "bu") return "bu";
+  if (n === "region" || (regions && regions.length)) return "region";
+  if (n === "equipe" || (equipes && equipes.length)) return "equipe";
+  return "";
+}
+function niveauMembre(m) { return m ? niveauMissions(m.role, m.poste, m.regions, m.equipes_gerees) : ""; }
 // Hors espace d'équipe, chacun règle tout sur son appareil.
-function monNiveau() { return partageActif() ? niveauDe(partage.espace.role, partage.espace.poste) : "bu"; }
+function monNiveau() { return partageActif() ? niveauMissions(partage.espace.role, partage.espace.poste, partage.espace.regions, partage.espace.equipesGerees) : "bu"; }
 function estGerant() { return monNiveau() !== ""; }
 function estAdmin() { return partageActif() && partage.espace.role === "admin"; }
 function equipeOrg(id) { return id ? partage.org.equipes.find((e) => e.id === id) || null : null; }
 function regionOrg(id) { return id ? partage.org.regions.find((r) => r.id === id) || null : null; }
 function nomEquipe(id) { const e = equipeOrg(id); return e ? e.nom : id ? "Équipe retirée" : "Toute la BU"; }
 function mesRegions() { return partageActif() ? partage.espace.regions || [] : []; }
-// Gérer une équipe (null : toute la BU).
-function gereEquipe(id) {
-  const n = monNiveau();
-  if (n === "bu") return true;
-  if (!id) return false;
-  if (n === "region") { const e = equipeOrg(id); return !!(e && e.region && mesRegions().includes(e.region)); }
-  if (n === "equipe") return partage.espace.equipe === id;
-  return false;
+// Les équipes que je manage : celles qu'on m'a confiées, et la mienne si j'ai un poste de manager.
+function mesEquipesManagees() {
+  if (!partageActif()) return [];
+  const l = (partage.espace.equipesGerees || []).filter((e) => equipeOrg(e));
+  if (niveauDe(partage.espace.role, partage.espace.poste) === "equipe" && equipeOrg(partage.espace.equipe) && !l.includes(partage.espace.equipe)) l.push(partage.espace.equipe);
+  return l;
 }
+// Gérer une équipe (null : toute la BU) : la direction BU, qui dirige sa région, qui la manage.
+function gereEquipe(id) {
+  if (monNiveau() === "bu") return true;
+  if (!id) return false;
+  const e = equipeOrg(id);
+  if (e && e.region && mesRegions().includes(e.region)) return true;
+  return mesEquipesManagees().includes(id);
+}
+// Les missions d'une personne, en mots : « directeur régional de Normandie, manager de Rouen et Courbevoie ».
+function missionsTexte(m) {
+  if (!m) return "";
+  const de = (l) => (/^[aeiouyhàâäéèêëîïôöùûü]/i.test(l[0]) ? "d'" : "de ") + enListe(l);
+  const tri = (l) => l.filter(Boolean).sort((a, b) => a.localeCompare(b, "fr"));
+  const regions = tri((m.regions || []).map((r) => (regionOrg(r) || {}).nom));
+  const equipes = tri((m.equipes_gerees || []).map((e) => (equipeOrg(e) || {}).nom));
+  return [regions.length ? "directeur régional " + de(regions) : "", equipes.length ? "manager " + de(equipes) : ""].filter(Boolean).join(", ");
+}
+// Le poste et les missions d'une personne, sans redite : « Directeur régional de Bretagne », « Directeur BU, manager de Rouen ».
+function posteEtMissions(m) {
+  const mt = missionsTexte(m);
+  if (!m || !m.poste) return mt ? majuscule(mt) : nomPoste("");
+  if (m.poste === "directeur_regional" && (m.regions || []).length) return majuscule(mt);
+  return [nomPoste(m.poste), mt].filter(Boolean).join(", ");
+}
+function moiMembre() { return partageActif() ? Object.assign({}, membreDe(monId()) || {}, { regions: partage.espace.regions || [], equipes_gerees: partage.espace.equipesGerees || [] }) : null; }
 // Gérer un membre : son poste et son équipe.
 function gereMembre(m) {
   if (!m || m.id === monId()) return false;
-  const n = monNiveau(), cible = niveauDe(m.role, m.poste);
+  const n = monNiveau(), cible = niveauMembre(m);
   if (n === "bu") return true;
   if (n === "region") return cible !== "bu" && cible !== "region" && (!m.equipe || gereEquipe(m.equipe));
-  if (n === "equipe") return cible === "" && (!m.equipe || m.equipe === partage.espace.equipe);
+  if (n === "equipe") return cible === "" && (!m.equipe || gereEquipe(m.equipe));
   return false;
 }
 function equipesGerees() { return partage.org.equipes.filter((e) => gereEquipe(e.id)); }
@@ -181,6 +215,7 @@ function valeursLocales(type, cle) {
     case "liste": return cle === "prioritaires" || cle === "exclusions" ? { valeur: etat[cle] || null } : null;
     case "vue": { const v = vueDeCle(cle); return v ? copieProfonde(v) : null; }
     case "territoire": return valeursTerritoire(cle);
+    case "reglage": return valeursReglage(cle);
     case "verrou": return partage.verrous.get(cle) || null;
     case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
@@ -223,7 +258,7 @@ function partageNoterAppel(prospectId, a, supprime, quand) {
   if (!partageActif() || !a || !a.id) return;
   const s = entreeSortante("appel", a.id), t = quand || horloge();
   const d = supprime ? { _supprime: true }
-    : { prospect: prospectId, le: a.le, issue: a.issue, par: a.par || "", uid: a.uid || "", campagne: a.campagne || "", importe: !!a.importe, _supprime: false };
+    : { prospect: prospectId, le: a.le, issue: a.issue, par: a.par || "", uid: a.uid || "", campagne: a.campagne || "", importe: !!a.importe, objections: a.objections || null, _supprime: false };
   Object.keys(d).forEach((k) => { s.donnees[k] = d[k]; s.temps[k] = t; });
   s.v++;
   planifierEnvoi();
@@ -299,6 +334,8 @@ async function appelRpc(nom, params, encore) {
   const t = await r.text();
   let j = null;
   try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
+  // Une fonction que le serveur n'a pas encore (sa mise à jour est en attente) : un message clair plutôt que celui de la base.
+  if (!r.ok && j && j.code === "PGRST202") throw Object.assign(new Error("Le serveur n'a pas encore cette fonction : elle arrive avec sa prochaine mise à jour."), { statut: r.status, code: j.code });
   if (!r.ok) throw Object.assign(new Error((j && j.message) || "Le serveur a répondu par une erreur (" + r.status + ")."), { statut: r.status, code: (j && j.code) || "" });
   return j;
 }
@@ -472,6 +509,7 @@ const APPLIQUER = {
     else {
       const a = i >= 0 ? Object.assign({}, l[i]) : { id: cle };
       ["le", "issue", "par", "uid", "campagne", "importe"].forEach((k) => { if (k in d) a[k] = d[k]; });
+      if ("objections" in d) { if (Array.isArray(d.objections) && d.objections.length) a.objections = d.objections; else delete a.objections; }
       if (!a.le || !a.issue) return;
       if (i >= 0) l[i] = a; else l.push(a);
       l.sort((x, y) => String(x.le).localeCompare(String(y.le)));
@@ -835,11 +873,13 @@ async function actualiserMembres() {
   if (!x) { sortirDeLEspace("Vous ne faites plus partie de l'espace « " + partage.espace.nom + " ». Vos données restent sur cet appareil."); return null; }
   // Ce qui change l'interface : mon rôle, mon poste, mon équipe, mes régions, l'organisation et les membres.
   const signature = () => [partage.espace.nom, partage.espace.role, partage.espace.poste || "", partage.espace.equipe || "", (partage.espace.regions || []).join(","),
-    JSON.stringify(partage.org), JSON.stringify(partage.membres.map((m) => [m.id, m.nom, m.role, m.poste, m.poste_demande, m.equipe, m.regions]))].join("|");
+    (partage.espace.equipesGerees || []).join(","), JSON.stringify(partage.org),
+    JSON.stringify(partage.membres.map((m) => [m.id, m.nom, m.role, m.poste, m.poste_demande, m.equipe, m.regions, m.equipes_gerees]))].join("|");
   const avant = signature(), ancienPoste = partage.espace.poste || "", connu = !!partage.espace.posteConnu;
   partage.membres = x.membres || [];
   Object.assign(partage.espace, { nom: x.nom, role: x.role, code: x.code || "", nomMembre: x.nom_membre || partage.espace.nomMembre,
-    poste: x.poste || "", posteDemande: x.poste_demande || "", posteConnu: true, equipe: x.equipe || "", regions: Array.isArray(x.regions) ? x.regions : [] });
+    poste: x.poste || "", posteDemande: x.poste_demande || "", posteConnu: true, equipe: x.equipe || "", regions: Array.isArray(x.regions) ? x.regions : [],
+    equipesGerees: Array.isArray(x.equipes_gerees) ? x.equipes_gerees : [] });
   partage.org = { regions: Array.isArray(x.org_regions) ? x.org_regions : [], equipes: Array.isArray(x.org_equipes) ? x.org_equipes : [] };
   if (avant !== signature()) { versionTerritoires++; posteChange(ancienPoste, connu); assurerContoursBientot(); }
   recalerHorloge(x.maintenant, Date.now(), Date.now());
@@ -872,7 +912,8 @@ async function entrerDansEspace(espace, ancienEspace) {
   const avaitDesDonnees = !etat.exemple && (etat.prospects.length || Object.keys(etat.etats).length || etat.rdvs.length || etat.campagnes.length);
   const meme = ancienEspace && ancienEspace === espace.id, autre = ancienEspace && ancienEspace !== espace.id;
   partage.espace = { id: espace.id, nom: espace.nom, role: espace.role || "membre", nomMembre: espace.nom_membre || espace.nomMembre || "", code: espace.code || "",
-    poste: espace.poste || "", posteDemande: espace.poste_demande || espace.posteDemande || "", equipe: espace.equipe || "", regions: espace.regions || [] };
+    poste: espace.poste || "", posteDemande: espace.poste_demande || espace.posteDemande || "", equipe: espace.equipe || "", regions: espace.regions || [],
+    equipesGerees: espace.equipes_gerees || espace.equipesGerees || [] };
   if (!meme) partage.org = { regions: [], equipes: [] };
   partage.alerteSession = false;
   let ajouterLocal = false;

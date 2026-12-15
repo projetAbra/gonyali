@@ -49,6 +49,7 @@ create table public.membres (
     'manager_vad', 'ic_vad', 'manager_tmk', 'teleprospecteur')),
   equipe uuid references public.equipes (id) on delete set null,
   regions uuid[] not null default '{}',
+  equipes_gerees uuid[] not null default '{}',
   rejoint_le timestamptz not null default now(),
   vu_le timestamptz,
   primary key (espace, utilisateur)
@@ -189,12 +190,6 @@ language sql immutable set search_path = '' as $$
   select coalesce(p in ('directeur_bu', 'directeur_regional', 'manager_commercial', 'manager_vad', 'manager_tmk'), false)
 $$;
 
-create or replace function public.est_gerant(p_espace uuid, p_utilisateur uuid) returns boolean
-language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.membres m where m.espace = p_espace and m.utilisateur = p_utilisateur
-    and (m.role = 'admin' or public.poste_gerant(m.poste)))
-$$;
-
 create or replace function public.uuid_ou_nul(t text) returns uuid
 language sql immutable set search_path = '' as $$
   select case when t ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then t::uuid end
@@ -209,9 +204,24 @@ language sql immutable set search_path = '' as $$
               else '' end
 $$;
 
+-- Le niveau d'une personne avec ses missions : la direction BU, sinon directeur régional (poste ou régions confiées),
+-- sinon manager (poste ou équipes confiées), sinon rien.
+create or replace function public.niveau_missions(p_role text, p_poste text, p_regions uuid[], p_equipes uuid[]) returns text
+language sql immutable set search_path = '' as $$
+  select case when public.niveau_membre(p_role, p_poste) = 'bu' then 'bu'
+              when public.niveau_membre(p_role, p_poste) = 'region' or coalesce(cardinality(p_regions), 0) > 0 then 'region'
+              when public.niveau_membre(p_role, p_poste) = 'equipe' or coalesce(cardinality(p_equipes), 0) > 0 then 'equipe'
+              else '' end
+$$;
+
 create or replace function public.niveau_de(p_espace uuid, p_utilisateur uuid) returns text
 language sql stable security definer set search_path = '' as $$
-  select public.niveau_membre(m.role, m.poste) from public.membres m where m.espace = p_espace and m.utilisateur = p_utilisateur
+  select public.niveau_missions(m.role, m.poste, m.regions, m.equipes_gerees) from public.membres m where m.espace = p_espace and m.utilisateur = p_utilisateur
+$$;
+
+create or replace function public.est_gerant(p_espace uuid, p_utilisateur uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(public.niveau_de(p_espace, p_utilisateur), '') <> ''
 $$;
 
 -- Gérer une équipe (p_equipe nul : toute la BU).
@@ -219,8 +229,8 @@ create or replace function public.gere_equipe(p_espace uuid, p_utilisateur uuid,
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.membres m where m.espace = p_espace and m.utilisateur = p_utilisateur and (
     public.niveau_membre(m.role, m.poste) = 'bu'
-    or (p_equipe is not null and public.niveau_membre(m.role, m.poste) = 'region'
-        and exists (select 1 from public.equipes e where e.id = p_equipe and e.espace = p_espace and e.region = any (m.regions)))
+    or (p_equipe is not null and exists (select 1 from public.equipes e where e.id = p_equipe and e.espace = p_espace and e.region = any (m.regions)))
+    or (p_equipe is not null and p_equipe = any (m.equipes_gerees))
     or (p_equipe is not null and public.niveau_membre(m.role, m.poste) = 'equipe' and m.equipe = p_equipe)))
 $$;
 
@@ -231,10 +241,12 @@ language sql stable security definer set search_path = '' as $$
     select 1 from public.membres a join public.membres c on c.espace = a.espace and c.utilisateur = p_cible
     where a.espace = p_espace and a.utilisateur = p_acteur and (
       public.niveau_membre(a.role, a.poste) = 'bu'
-      or (public.niveau_membre(a.role, a.poste) = 'region' and public.niveau_membre(c.role, c.poste) not in ('bu', 'region')
-          and (c.equipe is null or exists (select 1 from public.equipes e where e.id = c.equipe and e.region = any (a.regions))))
-      or (public.niveau_membre(a.role, a.poste) = 'equipe' and public.niveau_membre(c.role, c.poste) = ''
-          and (c.equipe is null or c.equipe = a.equipe))))
+      or (public.niveau_missions(a.role, a.poste, a.regions, a.equipes_gerees) = 'region'
+          and public.niveau_missions(c.role, c.poste, c.regions, c.equipes_gerees) not in ('bu', 'region')
+          and (c.equipe is null or public.gere_equipe(p_espace, p_acteur, c.equipe)))
+      or (public.niveau_missions(a.role, a.poste, a.regions, a.equipes_gerees) = 'equipe'
+          and public.niveau_missions(c.role, c.poste, c.regions, c.equipes_gerees) = ''
+          and (c.equipe is null or public.gere_equipe(p_espace, p_acteur, c.equipe)))))
 $$;
 
 -- ---------------------------------------------------------------------------------------------------------
@@ -347,12 +359,12 @@ create or replace function public.infos_espace(p_espace uuid) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'id', e.id, 'nom', e.nom, 'role', m.role, 'nom_membre', m.nom, 'poste', m.poste, 'poste_demande', m.poste_demande,
-    'equipe', m.equipe, 'regions', to_jsonb(m.regions),
-    'code', case when m.role = 'admin' or public.poste_gerant(m.poste) then e.code end,
+    'equipe', m.equipe, 'regions', to_jsonb(m.regions), 'equipes_gerees', to_jsonb(m.equipes_gerees),
+    'code', case when public.niveau_missions(m.role, m.poste, m.regions, m.equipes_gerees) <> '' then e.code end,
     'cree_le', e.cree_le,
     'membres', coalesce((select jsonb_agg(jsonb_build_object('id', x.utilisateur, 'nom', x.nom, 'email', x.email, 'role', x.role,
         'poste', x.poste, 'poste_demande', x.poste_demande, 'equipe', x.equipe, 'regions', to_jsonb(x.regions),
-        'vu_le', x.vu_le, 'rejoint_le', x.rejoint_le) order by x.nom)
+        'equipes_gerees', to_jsonb(x.equipes_gerees), 'vu_le', x.vu_le, 'rejoint_le', x.rejoint_le) order by x.nom)
       from public.membres x where x.espace = e.id), '[]'::jsonb),
     'org_regions', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'nom', r.nom) order by r.nom)
       from public.regions r where r.espace = e.id), '[]'::jsonb),
@@ -528,6 +540,33 @@ begin
 end
 $$;
 
+-- Les équipes qu'une personne manage, en plus de la sienne : la direction BU les confie toutes ; un directeur régional
+-- celles de ses régions, à ceux qu'il gère ou à lui-même. Un manager ne confie pas de mission de manager.
+create or replace function public.equipes_manager(p_espace uuid, p_utilisateur uuid, p_equipes uuid[]) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_niveau text := public.niveau_de(p_espace, (select auth.uid()));
+  v_avant uuid[];
+  v_apres uuid[] := (select coalesce(array_agg(distinct e), '{}') from unnest(coalesce(p_equipes, '{}')) e);
+begin
+  select coalesce(m.equipes_gerees, '{}') into v_avant from public.membres m where m.espace = p_espace and m.utilisateur = p_utilisateur;
+  if not found then raise exception 'Ce membre ne fait pas partie de l''espace' using errcode = 'P0002'; end if;
+  if exists (select 1 from unnest(v_apres) e where not exists (select 1 from public.equipes x where x.id = e and x.espace = p_espace)) then
+    raise exception 'Équipe inconnue' using errcode = 'P0002';
+  end if;
+  if v_niveau is distinct from 'bu' and (
+       v_niveau is distinct from 'region'
+       or (p_utilisateur <> v_uid and not public.gere_membre(p_espace, v_uid, p_utilisateur))
+       or exists (select 1 from ((select unnest(v_apres) except select unnest(v_avant)) union (select unnest(v_avant) except select unnest(v_apres))) d(e)
+                  where not public.gere_equipe(p_espace, v_uid, d.e))) then
+    raise exception 'Cette mission ne se confie pas à votre niveau' using errcode = '42501';
+  end if;
+  update public.membres set equipes_gerees = v_apres where espace = p_espace and utilisateur = p_utilisateur;
+  perform public.signaler_membre(p_espace, p_utilisateur);
+end
+$$;
+
 -- Une équipe : la direction BU la crée où elle veut (ou pour toute la BU), un directeur régional dans ses régions.
 create or replace function public.creer_equipe(p_espace uuid, p_nom text, p_region uuid) returns uuid
 language plpgsql security definer set search_path = '' as $$
@@ -588,6 +627,7 @@ begin
   if not (v_niveau = 'bu' or (v_niveau = 'region' and public.gere_equipe(p_espace, v_uid, p_equipe))) then
     raise exception 'Cette équipe ne se supprime pas à votre niveau' using errcode = '42501';
   end if;
+  update public.membres set equipes_gerees = array_remove(equipes_gerees, p_equipe) where espace = p_espace and p_equipe = any (equipes_gerees);
   delete from public.equipes where id = p_equipe and espace = p_espace;
   if not found then raise exception 'Équipe inconnue' using errcode = 'P0002'; end if;
   perform public.signaler_membre(p_espace, v_uid);
@@ -789,6 +829,7 @@ grant execute on function public.creer_region(uuid, text) to authenticated;
 grant execute on function public.modifier_region(uuid, uuid, text) to authenticated;
 grant execute on function public.supprimer_region(uuid, uuid) to authenticated;
 grant execute on function public.regions_directeur(uuid, uuid, uuid[]) to authenticated;
+grant execute on function public.equipes_manager(uuid, uuid, uuid[]) to authenticated;
 grant execute on function public.creer_equipe(uuid, text, uuid) to authenticated;
 grant execute on function public.modifier_equipe(uuid, uuid, text, uuid, boolean) to authenticated;
 grant execute on function public.supprimer_equipe(uuid, uuid) to authenticated;

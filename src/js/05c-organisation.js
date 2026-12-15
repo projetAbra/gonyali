@@ -5,22 +5,33 @@
    une équipe. Les prospects suivent en plus le périmètre géographique de chaque équipe (05d-perimetres.js). */
 
 /* ---------- Le périmètre ---------- */
-const perimetre = { cle: "" };   // « bu », « r:* » (mes régions), « r:<id> », « e:<id> » ; vide : celui par défaut
+const perimetre = { cle: "" };   // « bu », « r:* » (mes régions), « r:<id> », « e:* » (mes équipes), « e:<id> » ; vide : celui par défaut
+// Les équipes que l'on peut voir comme périmètre : celles de ses régions, celles qu'on manage, la sienne.
+function equipesDeMesMissions() {
+  const org = partage.org, l = [];
+  org.regions.filter((r) => mesRegions().includes(r.id)).forEach((r) => org.equipes.filter((e) => e.region === r.id).forEach((e) => l.push(e)));
+  mesEquipesManagees().forEach((id) => { const e = equipeOrg(id); if (e && !l.includes(e)) l.push(e); });
+  const mienne = equipeOrg(partage.espace.equipe);
+  if (mienne && !l.includes(mienne)) l.push(mienne);
+  return l;
+}
 function perimetresPossibles() {
   if (!partageActif()) return [];
   const n = monNiveau(), l = [], org = partage.org;
-  const equipesDe = (r) => org.equipes.filter((e) => e.region === r);
+  const mesReg = org.regions.filter((r) => mesRegions().includes(r.id)), mesEq = mesEquipesManagees();
+  const nomEq = (e) => e.nom + (n === "bu" && regionOrg(e.region) ? ", " + regionOrg(e.region).nom : "");
   if (n === "bu") {
     l.push({ cle: "bu", nom: "Toute la BU" });
+    if (mesReg.length > 1) l.push({ cle: "r:*", nom: "Mes régions" });
+    if (mesEq.length > 1) l.push({ cle: "e:*", nom: "Mes équipes" });
     org.regions.forEach((r) => { l.push({ cle: "r:" + r.id, nom: r.nom, groupe: "Régions" }); });
-    org.equipes.forEach((e) => l.push({ cle: "e:" + e.id, nom: e.nom + (regionOrg(e.region) ? ", " + regionOrg(e.region).nom : ""), groupe: "Équipes" }));
-  } else if (n === "region") {
-    const mes = org.regions.filter((r) => mesRegions().includes(r.id));
-    if (mes.length > 1) l.push({ cle: "r:*", nom: "Mes régions" });
-    mes.forEach((r) => l.push({ cle: "r:" + r.id, nom: r.nom, groupe: mes.length > 1 ? "Régions" : "" }));
-    mes.forEach((r) => equipesDe(r.id).forEach((e) => l.push({ cle: "e:" + e.id, nom: e.nom, groupe: "Équipes" })));
-  } else if (n === "equipe" && equipeOrg(partage.espace.equipe)) {
-    l.push({ cle: "e:" + partage.espace.equipe, nom: nomEquipe(partage.espace.equipe) });
+    org.equipes.forEach((e) => l.push({ cle: "e:" + e.id, nom: nomEq(e), groupe: "Équipes" }));
+  } else if (n) {
+    if (mesReg.length > 1) l.push({ cle: "r:*", nom: "Mes régions" });
+    if (mesEq.length > 1) l.push({ cle: "e:*", nom: "Mes équipes" });
+    mesReg.forEach((r) => l.push({ cle: "r:" + r.id, nom: r.nom, groupe: mesReg.length > 1 ? "Régions" : "" }));
+    const eqs = equipesDeMesMissions();
+    eqs.forEach((e) => l.push({ cle: "e:" + e.id, nom: nomEq(e), groupe: eqs.length > 1 || mesReg.length ? "Équipes" : "" }));
   }
   return l;
 }
@@ -31,6 +42,7 @@ function perimetreActuel() {
   const choisi = possibles.find((p) => p.cle === perimetre.cle) || possibles[0];
   let equipes = null;
   if (choisi.cle === "r:*") equipes = new Set(partage.org.equipes.filter((e) => mesRegions().includes(e.region)).map((e) => e.id));
+  else if (choisi.cle === "e:*") equipes = new Set(mesEquipesManagees());
   else if (choisi.cle.indexOf("r:") === 0) equipes = new Set(partage.org.equipes.filter((e) => e.region === choisi.cle.slice(2)).map((e) => e.id));
   else if (choisi.cle.indexOf("e:") === 0) equipes = new Set([choisi.cle.slice(2)]);
   const membres = equipes ? new Set(partage.membres.filter((m) => m.equipe && equipes.has(m.equipe)).map((m) => m.id)) : null;
@@ -114,6 +126,48 @@ async function demanderNom(titre, valeur, libelle) {
     [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => (champ.value.trim() ? null : "Indiquez un nom.") }]);
   return ok ? champ.value.trim() : "";
 }
+/* ---------- Les missions : diriger des régions, manager des équipes, en plus du poste ---------- */
+// Qui peut régler les missions de qui : la direction BU celles de tout le monde (les siennes comprises) ;
+// un directeur régional les siennes et celles des personnes qu'il gère, pour les équipes de ses régions.
+function peutReglerMissions(m) {
+  const n = monNiveau();
+  if (!m || !partageActif()) return false;
+  if (n === "bu") return true;
+  return n === "region" && (m.id === monId() || gereMembre(m));
+}
+function blocMissions(m, apres) {
+  const n = monNiveau(), org = partage.org;
+  const changer = (nom, params, texte) => rpcOrganisation(nom, Object.assign({ p_utilisateur: m.id }, params), texte).then((ok) => { if (ok && apres) apres(); });
+  const regions = (m.regions || []).slice(), equipes = (m.equipes_gerees || []).slice();
+  const groupes = [];
+  if (n === "bu" && org.regions.length) groupes.push(h("div", { class: "champ" }, h("span", null, "Directeur régional de"),
+    h("div", { class: "puces", role: "group", "aria-label": "Régions de " + m.nom }, org.regions.map((r) => {
+      const a = regions.includes(r.id);
+      return puce(r.nom, a, () => changer("regions_directeur", { p_regions: a ? regions.filter((x) => x !== r.id) : regions.concat(r.id) },
+        m.nom + (a ? " ne gère plus " : " gère maintenant ") + r.nom + "."));
+    }))));
+  const possibles = org.equipes.filter((e) => n === "bu" || gereEquipe(e.id));
+  if (possibles.length) groupes.push(h("div", { class: "champ" }, h("span", null, "Manager de"),
+    h("div", { class: "puces", role: "group", "aria-label": "Équipes managées par " + m.nom }, possibles.map((e) => {
+      const a = equipes.includes(e.id);
+      return puce(e.nom, a, () => changer("equipes_manager", { p_equipes: a ? equipes.filter((x) => x !== e.id) : equipes.concat(e.id) },
+        m.nom + (a ? " ne manage plus « " : " manage maintenant « ") + e.nom + " »."));
+    }))));
+  return groupes.length ? h("div", { class: "missions", style: { display: "grid", gap: "8px" } }, groupes) : null;
+}
+// Confier des missions à quelqu'un qui n'en a pas encore : la même chose dans une fenêtre.
+async function ouvrirMissions(m) {
+  if (!peutReglerMissions(m)) return;
+  const zone = h("div", { style: { display: "grid", gap: "12px" } });
+  const dessiner = () => {
+    vider(zone);
+    const x = partage.membres.find((y) => y.id === m.id) || m;
+    ajouter(zone, [h("p", { class: "aide" }, "En plus de son poste (" + nomPoste(x.poste).toLowerCase() + ") : les régions qu'il dirige et les équipes qu'il manage. Ce qu'il gère est la réunion de tout cela."),
+      blocMissions(x, dessiner) || h("p", { class: "aide" }, "Aucune région ni équipe à confier à votre niveau.")]);
+  };
+  dessiner();
+  await dialogue("Missions de " + m.nom, zone, [{ texte: "Fermer", valeur: null, classe: "btn-plein" }]);
+}
 // Les postes qu'on peut attribuer à son niveau.
 function postesAttribuables() {
   const n = monNiveau();
@@ -129,9 +183,11 @@ function ouvrirOrganisation() {
     const n = monNiveau(), org = partage.org;
     const rang = (m) => { const i = POSTES.findIndex((p) => p.code === m.poste); return i < 0 ? 99 : i; };
     const tri = (l) => l.slice().sort((a, b) => rang(a) - rang(b) || String(a.nom).localeCompare(String(b.nom), "fr"));
-    const niveauTexte = n === "bu" ? "Vous gérez tout l'espace."
-      : n === "region" ? (mesRegions().length ? "Vous gérez les équipes de " + enListe(mesRegions().map((r) => (regionOrg(r) || { nom: "?" }).nom)) + "." : "Aucune région ne vous est encore confiée : la direction BU vous les attribue.")
-        : n === "equipe" ? (partage.espace.equipe ? "Vous gérez l'équipe « " + nomEquipe(partage.espace.equipe) + " »." : "Vous n'êtes pas encore dans une équipe : votre direction vous y place.")
+    const mesEq = mesEquipesManagees().map((id) => nomEquipe(id)), missions = missionsTexte(moiMembre());
+    const autresEq = mesEquipesManagees().filter((id) => { const e = equipeOrg(id); return !(e && e.region && mesRegions().includes(e.region)); }).map((id) => "« " + nomEquipe(id) + " »");
+    const niveauTexte = n === "bu" ? "Vous gérez tout l'espace." + (missions ? " Vos missions : " + missions + "." : "")
+      : n === "region" ? (mesRegions().length ? "Vous gérez les équipes de " + enListe(mesRegions().map((r) => (regionOrg(r) || { nom: "?" }).nom)) + (autresEq.length ? ", et " + enListe(autresEq) : "") + "." : "Aucune région ne vous est encore confiée : la direction BU vous les attribue.")
+        : n === "equipe" ? (mesEq.length > 1 ? "Vous gérez les équipes " + enListe(mesEq.map((x) => "« " + x + " »")) + "." : mesEq.length ? "Vous gérez l'équipe « " + mesEq[0] + " »." : "Vous n'êtes pas encore dans une équipe : votre direction vous y place.")
           : "L'organisation se règle avec votre encadrement.";
     ajouter(el, h("div", { class: "entete-vue" }, h("h2", null, "Organisation"),
       h("p", { class: "aide" }, "Les régions, les équipes et les postes de l'espace « " + partage.espace.nom + " ». " + niveauTexte)));
@@ -165,24 +221,26 @@ function ouvrirOrganisation() {
       // L'administration de l'espace (rôle, mot de passe) et le retrait : la direction.
       const plus = [];
       if (!moi && estAdmin()) plus.push([m.role === "admin" ? "membre" : "admin", m.role === "admin" ? "Retirer l'administration" : "Nommer administrateur"], ["mdp", "Remettre un mot de passe"]);
+      if (peutReglerMissions(m)) plus.push(["missions", "Missions : régions, équipes"]);
       if (!moi && (estAdmin() || ((n === "bu" || n === "region") && gereMembre(m)))) plus.push(["retirer", "Retirer de l'espace"]);
       const gerer = plus.length ? h("select", { class: "saisie select-poste", "aria-label": "Gérer " + m.nom, onchange: async (ev) => {
         const v = ev.target.value;
         ev.target.value = "";
+        if (v === "missions") { ev.target.blur(); await ouvrirMissions(m); rafraichirSousVue(); return; }
         if (v && await actionMembre(v, m)) { await actualiserMembres().catch(() => {}); rafraichirSousVue(); }
       } }, h("option", { value: "" }, "Gérer"), plus.map(([v, t]) => h("option", { value: v }, t))) : null;
       return h("div", { class: "ligne ligne-membre", "data-membre": m.id },
         h("span", { class: "avatar" + (enLigne(m) || moi ? " en-ligne" : "") }, initiale(m.nom)),
         h("span", { style: { display: "grid", gap: "4px", minWidth: "0", flex: "1" } },
           h("b", { style: { fontWeight: 600 } }, m.nom + (moi ? " (vous)" : "")),
-          h("span", { class: "aide" }, [nomPoste(m.poste), m.role === "admin" ? "administrateur" : "", moi ? "" : enLigne(m) ? "en ligne" : m.vu_le ? "vu " + ilYa(Date.parse(m.vu_le)) : "jamais connecté"].filter(Boolean).join(", ")),
+          h("span", { class: "aide" }, [posteEtMissions(m), m.role === "admin" ? "administrateur" : "", moi ? "" : enLigne(m) ? "en ligne" : m.vu_le ? "vu " + ilYa(Date.parse(m.vu_le)) : "jamais connecté"].filter(Boolean).join(", ")),
           controles.length ? h("span", { class: "controles-membre" }, controles) : null, demande),
         gerer ? h("span", { class: "fin" }, gerer) : null);
     };
     // Une équipe : ses managers, ses membres, ses réglages.
     const carteEquipe = (e) => {
       const membres = tri(partage.membres.filter((m) => m.equipe === e.id));
-      const managers = membres.filter((m) => niveauDe(m.role, m.poste) === "equipe");
+      const managers = tri(partage.membres.filter((m) => (m.equipes_gerees || []).includes(e.id) || (m.equipe === e.id && niveauDe(m.role, m.poste) === "equipe")));
       const gere = gereEquipe(e.id), peutRegion = n === "bu" || (n === "region" && gere);
       const actions = [];
       if (gere) actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: async () => {
@@ -226,7 +284,7 @@ function ouvrirOrganisation() {
     } }, icone("plus"), "Ajouter une équipe");
     // Les régions et leurs équipes.
     org.regions.forEach((r) => {
-      const dirs = partage.membres.filter((m) => niveauDe(m.role, m.poste) === "region" && (m.regions || []).includes(r.id));
+      const dirs = partage.membres.filter((m) => (m.regions || []).includes(r.id));
       const peutEquipe = n === "bu" || (n === "region" && mesRegions().includes(r.id));
       el.appendChild(h("section", { class: "bloc region-org", "data-region": r.id },
         h("div", { class: "entete-region" }, h("h3", { class: "titre-section" }, r.nom),
@@ -253,18 +311,16 @@ function ouvrirOrganisation() {
           const nom = await demanderNom("Nouvelle région", "", "Nom de la région");
           if (nom) rpcOrganisation("creer_region", { p_nom: nom }, "Région « " + nom + " » créée.");
         } }, icone("plus"), "Ajouter une région")) : null));
-    // Les directeurs régionaux et leurs régions : réglés par la direction BU.
-    const directeurs = partage.membres.filter((m) => niveauDe(m.role, m.poste) === "region");
-    if (n === "bu" && directeurs.length && org.regions.length) el.appendChild(h("section", { class: "bloc" },
-      h("h3", { class: "titre-section" }, "Régions des directeurs régionaux"),
-      h("div", { class: "groupe-liste" }, directeurs.map((m) => h("div", { class: "ligne ligne-membre", "data-directeur": m.id },
-        h("span", { class: "avatar" + (enLigne(m) ? " en-ligne" : "") }, initiale(m.nom)),
-        h("span", { style: { display: "grid", gap: "6px", minWidth: "0" } }, h("b", { style: { fontWeight: 600 } }, m.nom),
-          h("div", { class: "puces", role: "group", "aria-label": "Régions de " + m.nom }, org.regions.map((r) => {
-            const a = (m.regions || []).includes(r.id);
-            return puce(r.nom, a, () => rpcOrganisation("regions_directeur", { p_utilisateur: m.id, p_regions: a ? m.regions.filter((x) => x !== r.id) : (m.regions || []).concat(r.id) },
-              m.nom + (a ? " ne gère plus " : " gère maintenant ") + r.nom + "."));
-          }))))))));
+    // Les missions de l'encadrement : les régions dirigées et les équipes managées, en plus du poste. La direction BU règle
+    // celles de tout le monde, les siennes comprises ; un directeur régional les siennes et celles des managers de ses régions.
+    const encadrement = tri(partage.membres.filter((m) => (niveauMembre(m) !== "" || m.id === monId()) && peutReglerMissions(m)));
+    if ((n === "bu" || n === "region") && encadrement.length && org.equipes.length) el.appendChild(h("section", { class: "bloc" },
+      h("h3", { class: "titre-section" }, "Missions de l'encadrement"),
+      h("p", { class: "aide" }, "Une même personne peut diriger des régions et manager des équipes en plus de son poste : un directeur BU qui manage deux agences, un manager qui en a deux. Elle gère la réunion de ses missions."),
+      h("div", { class: "groupe-liste" }, encadrement.map((m) => h("div", { class: "ligne ligne-membre", "data-directeur": m.id },
+        h("span", { class: "avatar" + (enLigne(m) || m.id === monId() ? " en-ligne" : "") }, initiale(m.nom)),
+        h("span", { style: { display: "grid", gap: "8px", minWidth: "0", flex: "1" } }, h("b", { style: { fontWeight: 600 } }, m.nom + (m.id === monId() ? " (vous)" : "")),
+          h("span", { class: "aide" }, posteEtMissions(m)), blocMissions(m)))))));
     // Les membres sans équipe.
     const seuls = tri(partage.membres.filter((m) => !m.equipe || !equipeOrg(m.equipe)));
     if (seuls.length) el.appendChild(h("section", { class: "bloc" }, h("h3", { class: "titre-section" }, "Sans équipe (" + seuls.length + ")"),

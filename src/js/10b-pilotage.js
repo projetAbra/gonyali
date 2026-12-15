@@ -89,6 +89,11 @@ function rendrePilotage() {
     h("table", { class: "tableau" }, h("thead", null, h("tr", null, h("th", { scope: "col" }, "Commercial"), h("th", { scope: "col" }, "RDV reçus"), h("th", { scope: "col" }, "À venir"), h("th", { scope: "col" }, "Faits"), h("th", { scope: "col" }, "Ventes"), h("th", { scope: "col" }, "Chiffre"))),
       h("tbody", null, x.commerciaux.map((c) => h("tr", null, h("th", { scope: "row" }, c.c.nom), h("td", null, fmt.format(c.pris)), h("td", null, fmt.format(c.avenir)), h("td", null, fmt.format(c.faits)),
         h("td", null, fmt.format(c.ventes) + (c.faits ? " (" + taux(c.ventes, c.faits) + ")" : "")), h("td", null, c.ca ? fmtEuros.format(c.ca) : "")))))));
+  // La qualité des rendez-vous selon les commerciaux, et ce que les objections laissent en rendez-vous.
+  const qualite = blocQualiteRdv(x.pris);
+  if (qualite) v.appendChild(qualite);
+  const objections = blocStatsObjections(x.appels, "Objections entendues");
+  if (objections) v.appendChild(objections);
   // Les campagnes en cours.
   const actives = etat.campagnes.filter((c) => !c.archivee);
   if (actives.length) v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Campagnes en cours"), h("div", { class: "groupe-liste" }, actives.map((c) => {
@@ -111,6 +116,10 @@ function exporterPilotage(x) {
       lignes: x.appelants.map((a, i) => [i + 1, a.nom, a.appels, a.joints, a.rdv, a.appels ? Math.round(1000 * a.rdv / a.appels) / 10 : 0]) },
     { nom: "Commerciaux", colonnes: [{ titre: "Commercial", largeur: 20 }, { titre: "RDV reçus", largeur: 11, type: "entier" }, { titre: "À venir", largeur: 9, type: "entier" }, { titre: "Faits", largeur: 8, type: "entier" }, { titre: "Ventes", largeur: 8, type: "entier" }, { titre: "Chiffre (euros)", largeur: 14, type: "nombre" }],
       lignes: x.commerciaux.map((c) => [c.c.nom, c.pris, c.avenir, c.faits, c.ventes, c.ca]) },
+    { nom: "Objections", colonnes: [{ titre: "Objection", largeur: 26 }, { titre: "Entendue", largeur: 11, type: "entier" }, { titre: "RDV malgré tout", largeur: 16, type: "entier" }, { titre: "Taux de RDV (%)", largeur: 15, type: "decimal" }],
+      lignes: statsObjections(x.appels).map((o) => [o.texte, o.n, o.rdv, Math.round(1000 * o.rdv / o.n) / 10]) },
+    { nom: "Qualité RDV", colonnes: [{ titre: "Appelant", largeur: 20 }, { titre: "RDV notés", largeur: 11, type: "entier" }, { titre: "Bien qualifiés", largeur: 14, type: "entier" }, { titre: "À moitié", largeur: 10, type: "entier" }, { titre: "Pas qualifiés", largeur: 13, type: "entier" }],
+      lignes: qualiteParAppelant(x.pris).map((q) => [q.nom, q.notes, q.bon, q.moyen, q.mauvais]) },
     { nom: "Appels", colonnes: [{ titre: "Le", largeur: 18 }, { titre: "Appelant", largeur: 16 }, { titre: "Issue", largeur: 16 }, { titre: "Entreprise", largeur: 34 }, { titre: "Ville", largeur: 20 }, { titre: "Campagne", largeur: 30 }],
       lignes: tousLesAppelsAvecProspect(x.appels).map(([a, p]) => [new Date(a.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }), a.par || "", statutDe(a.issue).nom, p ? nomAffiche(p) : "", p ? p.ville : "", (campagneDe(a.campagne) || {}).nom || ""]) },
     { nom: "Rendez-vous", colonnes: [{ titre: "Date", largeur: 11, type: "date" }, { titre: "Heure", largeur: 8 }, { titre: "Commercial", largeur: 16 }, { titre: "Entreprise", largeur: 34 }, { titre: "Pris par", largeur: 14 }, { titre: "État", largeur: 10 }, { titre: "Résultat", largeur: 14 }, { titre: "Montant (euros)", largeur: 14, type: "nombre" }, { titre: "Saisi dans le CRM", largeur: 16 }],

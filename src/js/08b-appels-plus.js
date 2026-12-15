@@ -303,6 +303,7 @@ async function modifierCampagne(c) {
   const script = h("textarea", { class: "saisie", rows: 5, "aria-label": "Script d'appel", placeholder: "Le fil de l'appel. {prenom}, {entreprise}, {dirigeant} et {ville} se remplacent tout seuls." });
   script.value = c.script || "";
   const questions = editeurQuestions(c.questions || []);
+  const objections = editeurObjections(objectionsDe(c));
   const nouveaux = etat.selection.filter((p) => !ensembleCampagne(c).has(p.id) && !ISSUES_FINALES.includes(etatDe(p).statut) && !exclu(p) && p.tel);
   const ajout = h("input", { type: "checkbox" });
   const rerepartir = h("input", { type: "checkbox" });
@@ -314,12 +315,13 @@ async function modifierCampagne(c) {
     c.facon !== "partagee" ? h("label", { class: "ligne", style: { padding: "0" } }, rerepartir, h("span", null, "Répartir à nouveau les prospects jamais appelés entre ces appelants")) : null,
     nouveaux.length ? h("label", { class: "ligne", style: { padding: "0" } }, ajout, h("span", null, "Ajouter les " + pluriel(nouveaux.length, "prospect", "prospects") + " de la sélection actuelle qui n'y sont pas encore (avec téléphone)")) : null,
     h("div", { class: "champ" }, h("span", null, "Script d'appel"), blocModeles(script, questions), script),
-    h("div", { class: "champ" }, h("span", null, "Questions de qualification"), questions.el)),
+    h("div", { class: "champ" }, h("span", null, "Questions de qualification"), questions.el),
+    h("div", { class: "champ" }, h("span", null, "Objections et réponses"), objections.el)),
     [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer", valeur: true, classe: "btn-plein", verifier: () => (!nom.value.trim() ? "Donnez un nom à la campagne." : null) }]);
   if (!ok) return;
   const qui = appelants.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
   const champs = { nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui,
-    script: script.value.trim(), questions: questions.valeur() };
+    script: script.value.trim(), questions: questions.valeur(), objections: objections.valeur() };
   if (choixEquipe && choixEquipe.value !== (c.equipe || "")) champs.equipe = choixEquipe.value;
   if (ajout.checked && nouveaux.length) {
     champs.ids = c.ids.concat(nouveaux.map((p) => p.id));

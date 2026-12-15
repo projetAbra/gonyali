@@ -152,10 +152,10 @@ class FauxSupabase:
                 return 200, None
             org = self.espaces[esp]
             return 200, {"id": esp, "nom": org["nom"], "role": m["role"], "nom_membre": m["nom"], "poste": m.get("poste"), "poste_demande": m.get("poste_demande"),
-                         "equipe": m.get("equipe"), "regions": m.get("regions") or [],
-                         "code": org["code"] if m["role"] == "admin" or m.get("poste") in GERANTS else None,
+                         "equipe": m.get("equipe"), "regions": m.get("regions") or [], "equipes_gerees": m.get("equipes_gerees") or [],
+                         "code": org["code"] if self.niveau(m) else None,
                          "membres": [{"id": u, "nom": x["nom"], "email": x["email"], "role": x["role"], "poste": x.get("poste"), "poste_demande": x.get("poste_demande"),
-                                      "equipe": x.get("equipe"), "regions": x.get("regions") or [], "vu_le": x["vu_le"]}
+                                      "equipe": x.get("equipe"), "regions": x.get("regions") or [], "equipes_gerees": x.get("equipes_gerees") or [], "vu_le": x["vu_le"]}
                                      for (e, u), x in sorted(self.membres.items(), key=lambda kv: kv[1]["nom"]) if e == esp],
                          "org_regions": sorted([{"id": i, "nom": n} for i, n in org["regions"].items()], key=lambda r: r["nom"]),
                          "org_equipes": sorted([{"id": i, "nom": q["nom"], "region": q["region"]} for i, q in org["equipes"].items()], key=lambda q: q["nom"]),
@@ -206,7 +206,7 @@ class FauxSupabase:
         if nom == "choisir_mon_equipe":
             if p["p_equipe"] not in org["equipes"]:
                 return 400, {"code": "P0002", "message": "Équipe inconnue"}
-            if m.get("equipe") or acteur:
+            if m.get("equipe") or self.niveau_poste(m):
                 return refuse("Votre équipe se change avec votre encadrement")
             m["equipe"] = p["p_equipe"]
             self.signaler_membre(esp, uid, uid)
@@ -233,6 +233,21 @@ class FauxSupabase:
                 assert all(r in org["regions"] for r in p["p_regions"]), p
                 self.membre(esp, p["p_utilisateur"])["regions"] = sorted(set(p["p_regions"]))
             self.signaler_membre(esp, uid, uid)
+            return 200, None
+        if nom == "equipes_manager":
+            cible = self.membre(esp, p["p_utilisateur"])
+            if not cible:
+                return 400, {"code": "P0002", "message": "Ce membre ne fait pas partie de l'espace"}
+            apres = sorted(set(p.get("p_equipes") or []))
+            if any(q not in org["equipes"] for q in apres):
+                return 400, {"code": "P0002", "message": "Équipe inconnue"}
+            avant = set(cible.get("equipes_gerees") or [])
+            changees = (set(apres) - avant) | (avant - set(apres))
+            if acteur != "bu" and (acteur != "region" or (p["p_utilisateur"] != uid and not self.gere_membre(esp, uid, p["p_utilisateur"]))
+                                   or any(not self.gere_equipe(esp, uid, q) for q in changees)):
+                return refuse("Cette mission ne se confie pas à votre niveau")
+            cible["equipes_gerees"] = apres
+            self.signaler_membre(esp, p["p_utilisateur"], uid)
             return 200, None
         if nom == "creer_equipe":
             reg = p["p_region"]
@@ -262,6 +277,8 @@ class FauxSupabase:
             for (e, u), x in self.membres.items():
                 if e == esp and x.get("equipe") == p["p_equipe"]:
                     x["equipe"] = None
+                if e == esp and p["p_equipe"] in (x.get("equipes_gerees") or []):
+                    x["equipes_gerees"] = [q for q in x["equipes_gerees"] if q != p["p_equipe"]]
             self.signaler_membre(esp, uid, uid)
             return 200, None
         if nom == "retirer_membre":
@@ -323,7 +340,7 @@ class FauxSupabase:
 
     # -- l'organisation : qui gère quoi (comme le serveur)
     @staticmethod
-    def niveau(m):
+    def niveau_poste(m):
         if m["role"] == "admin" or m.get("poste") == "directeur_bu":
             return "bu"
         if m.get("poste") == "directeur_regional":
@@ -332,17 +349,28 @@ class FauxSupabase:
             return "equipe"
         return ""
 
+    @classmethod
+    def niveau(cls, m):
+        n = cls.niveau_poste(m)
+        if n == "bu":
+            return "bu"
+        if n == "region" or m.get("regions"):
+            return "region"
+        if n == "equipe" or m.get("equipes_gerees"):
+            return "equipe"
+        return ""
+
     def gere_equipe(self, esp, uid, eq):
         m = self.membre(esp, uid)
-        n = self.niveau(m) if m else None
-        if n == "bu":
+        if not m:
+            return False
+        if self.niveau_poste(m) == "bu":
             return True
         if not eq:
             return False
         q = self.espaces[esp]["equipes"].get(eq)
-        if n == "region":
-            return bool(q and q["region"] and q["region"] in (m.get("regions") or []))
-        return n == "equipe" and m.get("equipe") == eq
+        return bool((q and q["region"] and q["region"] in (m.get("regions") or [])) or eq in (m.get("equipes_gerees") or [])
+                    or (self.niveau_poste(m) == "equipe" and m.get("equipe") == eq))
 
     def gere_membre(self, esp, acteur, cible):
         a, c = self.membre(esp, acteur), self.membre(esp, cible)
@@ -353,7 +381,7 @@ class FauxSupabase:
             return True
         if na == "region":
             return nc not in ("bu", "region") and (not c.get("equipe") or self.gere_equipe(esp, acteur, c["equipe"]))
-        return na == "equipe" and nc == "" and (not c.get("equipe") or c["equipe"] == a.get("equipe"))
+        return na == "equipe" and nc == "" and (not c.get("equipe") or self.gere_equipe(esp, acteur, c["equipe"]))
 
     def peut_ecrire(self, esp, uid, o):
         t, cle, d = o["type"], o["cle"], o["donnees"]

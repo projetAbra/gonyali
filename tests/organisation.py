@@ -227,6 +227,49 @@ def main():
         expect(svb.get_by_label("Poste de David")).to_have_count(0)
         print("Direction BU : tout l'espace, par région ou par équipe.")
 
+        # 8. Des missions cumulées : Serhat, directeur BU, dirige aussi la Normandie et manage deux équipes.
+        a.locator("#b-menu").click()
+        a.get_by_role("menuitem", name=re.compile(r"Organisation")).click()
+        uid_s = faux.users["serhat@exemple.fr"]["id"]
+        lui = sva.locator("[data-directeur='%s']" % uid_s)
+        lui.get_by_role("group", name="Régions de Serhat").get_by_role("button", name="Normandie").click()
+        expect(a.get_by_text(re.compile(r"Serhat gère maintenant Normandie"))).to_be_visible(timeout=10000)
+        for equipe in ("Agence Caen", "TMK Rennes"):
+            lui.get_by_role("group", name="Équipes managées par Serhat").get_by_role("button", name=equipe, exact=True).click()
+            expect(a.get_by_text(re.compile(r"Serhat manage maintenant «\s" + equipe + r"\s»"))).to_be_visible(timeout=10000)
+        m_s = faux.membre(esp, uid_s)
+        assert m_s["regions"] == [reg["Normandie"]] and sorted(m_s["equipes_gerees"]) == sorted([equ["Agence Caen"], equ["TMK Rennes"]]), m_s
+        expect(sva).to_contain_text(re.compile(r"Vos missions\s?: directeur régional de Normandie, manager d.Agence Caen et TMK Rennes"))
+        expect(sva.locator(".region-org", has=a.get_by_role("heading", name="Normandie"))).to_contain_text(re.compile(r"Directeur régional\s?: Serhat"))
+        expect(sva.locator(".carte-equipe", has=a.get_by_role("heading", name="TMK Rennes", exact=True))).to_contain_text(re.compile(r"managers\s?: Marc et Serhat|managers\s?: Serhat et Marc"))
+        sva.get_by_role("button", name="Retour").click()
+        a.locator("#o-phoning").click()
+        options = vpa.get_by_label("Périmètre").locator("option").all_inner_texts()
+        assert "Mes équipes" in options, options
+        vpa.get_by_label("Périmètre").select_option("e:*")
+        expect(vpa.locator(".campagne", has_text="Campagne TMK")).to_be_visible()
+        print("Missions cumulées : directeur BU, directeur régional de Normandie, manager de deux équipes.")
+
+        # 9. Rodolph confie TMK Brest à Marc, qui manage alors deux équipes ; rien hors de sa région.
+        b.locator("#sous-vue").get_by_role("button", name="Retour").click() if b.locator("#sous-vue").is_visible() else None
+        b.locator("#b-menu").click()
+        b.get_by_role("menuitem", name=re.compile(r"Organisation")).click()
+        marc = svb.locator("[data-directeur='%s']" % uid_m)
+        groupe = marc.get_by_role("group", name="Équipes managées par Marc")
+        expect(groupe.get_by_role("button", name="Agence Caen")).to_have_count(0)
+        expect(marc.get_by_role("group", name="Régions de Marc")).to_have_count(0)
+        groupe.get_by_role("button", name="TMK Brest").click()
+        expect(b.get_by_text(re.compile(r"Marc manage maintenant «\sTMK Brest\s»"))).to_be_visible(timeout=10000)
+        brest = next(i for i, q in faux.espaces[esp]["equipes"].items() if q["nom"] == "TMK Brest")
+        assert faux.membre(esp, uid_m)["equipes_gerees"] == [brest], faux.membre(esp, uid_m)
+        c.locator("#sous-vue").get_by_role("button", name="Retour").click() if c.locator("#sous-vue").is_visible() else None
+        c.locator("#o-phoning").click()
+        expect(vpc.get_by_label("Périmètre")).to_be_visible(timeout=70000)
+        options = vpc.get_by_label("Périmètre").locator("option").all_inner_texts()
+        assert options[0] == "Mes équipes" and "TMK Brest" in options and "TMK Rennes" in options and not any("Caen" in o for o in options), options
+        assert not faux.refus_encadrement, faux.refus_encadrement
+        print("Manager de deux équipes : Marc voit ses deux équipes, ensemble ou chacune.")
+
         for ctx in (ca, cb, cc, cd):
             ctx.close()
         nav.close()

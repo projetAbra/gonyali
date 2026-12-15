@@ -295,6 +295,7 @@ function ouvrirMenu() {
     etat.rdvs.length ? item("calendrier", "Exporter l'agenda (Excel)", () => exporterAgenda()) : null,
     h("hr"),
     item("groupe", "L'équipe", () => ouvrirEquipe()),
+    item("copier", "Copie pour le CRM", () => ouvrirModeleCrm()),
     item("etoile", etat.prioritaires ? "Communes prioritaires (" + fmt.format(etat.prioritaires.codes.length) + ")" : "Ajouter des communes prioritaires", () => listeAnnexe("prioritaires")),
     item("croix", etat.exclusions ? "Liste d'exclusion (" + fmt.format(etat.exclusions.sirens.length + etat.exclusions.sirets.length + etat.exclusions.noms.length) + ")" : "Ajouter une liste d'exclusion", () => listeAnnexe("exclusions")),
     extractionDisponible ? item("importer", "Reprendre la dernière extraction", importerExtraction) : null,
@@ -412,7 +413,7 @@ function ouvrirPalette() {
     ["Tracer un rayon", "rayon", () => carte.choisirOutil("rayon")], ["Zone en temps de route", "temps", () => carte.choisirOutil("temps")], ["Tracer au lasso", "lasso", () => carte.choisirOutil("lasso")],
     ["Effacer la zone", "croix", () => carte.effacerZone()], ["Découper en secteurs", "groupe", () => { montrerOnglet("prospects"); ouvrirSecteurs(); }],
     ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }],
-    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
+    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Copie pour le CRM", "copier", () => ouvrirModeleCrm()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
   const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { if (!dialogueEstOuvert()) v.hidden = true; }); };
@@ -605,6 +606,7 @@ async function demarrer() {
   const deja = await chargerTout();
   await chargerVues();
   await chargerTerritoires();
+  await chargerReglagesEspace();
   const couche = (await stock.lire("creations")) || {};
   if (deja) {
     ouvrirApp(false);

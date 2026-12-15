@@ -228,6 +228,7 @@ function noterAppel(p, issue, ctx) {
   ctx = ctx || {};
   const avant = Object.assign({}, etatDe(p));
   const a = { id: nouvelId("a"), le: new Date().toISOString(), issue: issue, par: appelantActuel(ctx.par), uid: monId(), campagne: ctx.campagne || "" };
+  if (ctx.objections && ctx.objections.length) a.objections = ctx.objections.slice();
   const appels = (avant.appels || []).slice(-59).concat([a]);
   const champs = { statut: issue, appels: appels, rappel: issue === "rappeler" ? (ctx.rappel || ajouterJours(aujourdhui(), 1)) : "",
     rappelHeure: issue === "rappeler" ? (ctx.rappelHeure || "") : "" };
@@ -324,6 +325,7 @@ function creerCampagne(o) {
   const c = { id: nouvelId("c"), nom: o.nom, creeLe: new Date().toISOString(), objectif: o.objectif || 0, appelants: o.appelants.slice(), facon: o.facon,
     ids: o.prospects.map((p) => p.id), attribution: repartir(o.prospects, o.appelants, o.facon), description: o.description || "",
     script: o.script || "", questions: o.questions || [], objectifAppels: o.objectifAppels || 0, creePar: monNom(), maj: new Date().toISOString(), equipe: o.equipe || "" };
+  if (Array.isArray(o.objections)) c.objections = o.objections;
   etat.campagnes.unshift(c);
   const avant = etat.equipe.appelants.length;
   o.appelants.forEach((a) => { if (!etat.equipe.appelants.includes(a)) etat.equipe.appelants.push(a); });
@@ -531,7 +533,7 @@ async function toutEffacer(garderPartage) {
   etat.campagnes = []; etat.rdvs = []; etat.equipe = { commerciaux: [], appelants: [] }; etat.journees = {}; etat.agenda = { commercial: "", date: "" };
   idsCampagne.clear();
   // Les vues et les périmètres d'un espace ne passent pas dans un autre.
-  vuesEnregistrees = []; territoires = {}; versionTerritoires++; selectionPerimetre = null;
+  vuesEnregistrees = []; territoires = {}; versionTerritoires++; selectionPerimetre = null; reglagesEspace = {};
 }
 
 /* ---------- Les listes annexes : communes prioritaires, entreprises à exclure ---------- */

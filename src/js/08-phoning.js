@@ -132,6 +132,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   dessinerFacon();
   const script = h("textarea", { class: "saisie", rows: 4, "aria-label": "Script d'appel", placeholder: "Le fil de l'appel. {prenom}, {entreprise}, {dirigeant} et {ville} se remplacent tout seuls." });
   const questions = editeurQuestions([]);
+  const objections = editeurObjections(OBJECTIONS_DEFAUT);
   const retenus = () => (seulTel.checked ? avecTel : tous).filter((p) => !(ecarter.checked && ailleurs(p)));
   const choix = await dialogue("Lancer une campagne", h("div", { style: { display: "grid", gap: "14px" } },
     h("p", { class: "aide" }, pluriel(tous.length, "prospect à appeler", "prospects à appeler") + " dans la sélection, dont " + fmt.format(avecTel.length) + " avec un téléphone. Les rendez-vous déjà pris, les refus et les clients sont écartés."),
@@ -142,8 +143,9 @@ async function nouvelleCampagne(source, nomDefaut) {
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Rendez-vous visés"), objectif), h("label", { class: "champ" }, h("span", null, "Appels par jour et par appelant"), parJour)),
     h("label", { class: "ligne", style: { padding: "0" } }, seulTel, h("span", null, "Seulement les prospects qui ont un téléphone")),
     doublons.length ? h("label", { class: "ligne", style: { padding: "0" } }, ecarter, h("span", null, "Écarter les " + pluriel(doublons.length, "prospect", "prospects") + " déjà dans une autre campagne en cours")) : null,
-    h("details", { class: "bloc" }, h("summary", { class: "titre-section", style: { cursor: "pointer", listStyle: "revert" } }, "Script et questions de qualification (facultatif)"),
-      h("div", { style: { display: "grid", gap: "10px", marginTop: "8px" } }, blocModeles(script, questions), script, h("span", { class: "titre-section", style: { padding: "0" } }, "Questions"), questions.el))),
+    h("details", { class: "bloc" }, h("summary", { class: "titre-section", style: { cursor: "pointer", listStyle: "revert" } }, "Script, questions et objections (facultatif)"),
+      h("div", { style: { display: "grid", gap: "10px", marginTop: "8px" } }, blocModeles(script, questions), script, h("span", { class: "titre-section", style: { padding: "0" } }, "Questions"), questions.el,
+        h("span", { class: "titre-section", style: { padding: "0" } }, "Objections et réponses"), objections.el))),
     [{ texte: "Annuler", valeur: false }, { texte: "Lancer la campagne", valeur: true, classe: "btn-plein",
       verifier: () => !nom.value.trim() ? "Donnez un nom à la campagne." : !retenus().length ? (seulTel.checked ? "Aucun prospect avec téléphone à appeler dans la sélection." : "Aucun prospect à appeler.") : null }]);
   if (!choix) return;
@@ -151,7 +153,7 @@ async function nouvelleCampagne(source, nomDefaut) {
   const qui = liste();
   const c = creerCampagne({ nom: nom.value.trim(), objectif: Math.max(0, Number(objectif.value) || 0), objectifAppels: Math.max(0, Number(parJour.value) || 0), appelants: qui, facon: qui.length > 1 ? facon : "partagee", prospects,
     equipe: choixEquipe ? choixEquipe.value : "",
-    description: source ? "Secteur " + (nomDefaut || "") + "." : descriptionSelection(), script: script.value.trim(), questions: questions.valeur() });
+    description: source ? "Secteur " + (nomDefaut || "") + "." : descriptionSelection(), script: script.value.trim(), questions: questions.valeur(), objections: objections.valeur() });
   const parAppelant = qui.length > 1 && facon !== "partagee" ? qui.map((a) => a + " " + fmt.format(idsDe(c, a).length)).join(", ") : "";
   toast("Campagne lancée : " + pluriel(prospects.length, "prospect") + (parAppelant ? " (" + parAppelant + ")" : "") + ".");
   montrerOnglet("phoning");
@@ -205,6 +207,8 @@ function ouvrirCampagne(c) {
     const file = fileAppels(c).slice(0, 8);
     if (file.length && !c.archivee) el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Prochains appels"), h("div", { class: "groupe-liste" }, file.map(rangDe))));
     el.appendChild(blocHeures(tousLesAppels((a) => a.campagne === c.id), "Les meilleures heures pour cette campagne"));
+    const objCampagne = blocStatsObjections(tousLesAppels((a) => a.campagne === c.id), "Objections de la campagne");
+    if (objCampagne) el.appendChild(objCampagne);
     if (c.script || (c.questions && c.questions.length)) el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Script et qualification"),
       h("p", { class: "aide" }, [c.script ? "un script d'appel" : "", c.questions && c.questions.length ? pluriel(c.questions.length, "question", "questions") + " : " + c.questions.map((q) => q.texte).join(", ") : ""].filter(Boolean).join(" ; ") + ".")));
     el.appendChild(h("div", { class: "actions" },
@@ -243,6 +247,7 @@ function modeAppels(liste, ctx) {
   const file = liste.slice();
   const bilan = { appels: 0 };
   const debut = new Date().toISOString();
+  const entendues = new Set();   // les objections entendues pendant l'appel en cours
   let i = 0;
   const zone = $("#appels");
   const campagneDe_ = (p) => ctx.campagne || (ctx.campagnePour ? ctx.campagnePour(p) : null) || campagneDuProspect(p);
@@ -266,7 +271,7 @@ function modeAppels(liste, ctx) {
     if (!p) return;
     const c = campagneDe_(p);
     const contexte = { campagne: c ? c.id : "", par: ctx.appelant || (c ? c.attribution[p.id] || "" : ""), note: ($("#appel-note") || {}).value,
-      rappel: ($("#appel-rappel") || {}).value, rappelHeure: ($("#appel-rappel-heure") || {}).value || "" };
+      rappel: ($("#appel-rappel") || {}).value, rappelHeure: ($("#appel-rappel-heure") || {}).value || "", objections: Array.from(entendues) };
     if (contexte.note !== undefined) contexte.note = contexte.note.trim();
     if (statut === "rdv") {
       const ok = await ouvrirPriseRdv(p, contexte);
@@ -317,6 +322,7 @@ function modeAppels(liste, ctx) {
   }
   function rendre(sens) {
     vider(zone);
+    entendues.clear();
     const p = file[i];
     if (p) verrouiller(p); else liberer();
     const prog = h("div", { class: "progression" }, h("i", { style: { transform: "scaleX(" + (file.length ? Math.min(1, i / file.length) : 1) + ")" } }));
@@ -357,6 +363,7 @@ function modeAppels(liste, ctx) {
         p.siren ? h("a", { class: "btn btn-petit", href: "https://annuaire-entreprises.data.gouv.fr/entreprise/" + p.siren, target: "_blank", rel: "noopener" }, icone("fiche"), "Annuaire") : null),
       p.raisons.length ? h("p", { class: "aide" }, "Priorité " + p.niveau + " : " + p.raisons.join(", ") + ".") : null,
       blocScript(p, c, appelantActuel(ctx.appelant)),
+      blocObjections(c, entendues),
       blocQualification(p, c),
       blocReponsesAutres(e, c),
       note,

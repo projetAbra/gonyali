@@ -220,27 +220,7 @@ async function actualiserAgendasOutlook(force) {
 }
 
 /* ---------- Le CRM : copier un rendez-vous pris au phoning, le marquer saisi ---------- */
-function texteCrm(r) {
-  const p = r.prospectId ? etat.parId.get(r.prospectId) : null, com = commercialDe(r.commercial), c = r.campagne ? campagneDe(r.campagne) : null, e = p ? etatDe(p) : {};
-  const q = e.qualif ? Object.values(e.qualif).filter((x) => x && x.r).map((x) => x.q + " : " + x.r).join(" ; ") : "";
-  return [
-    "Rendez-vous : " + majuscule(jourTexte(r.date)) + " à " + heureTexte(minutesDe(r.heure)) + " (" + dureeTexte(r.duree) + ")",
-    com ? "Commercial : " + com.nom : "",
-    "Entreprise : " + (p ? p.nom + (p.enseigne && normaliser(p.enseigne) !== normaliser(p.nom) ? " (enseigne " + p.enseigne + ")" : "") : r.titre),
-    p && p.siret ? "SIRET : " + p.siret : p && p.siren ? "SIREN : " + p.siren : "",
-    p && p.dirigeant ? "Dirigeant : " + p.dirigeant + (p.qualite ? ", " + p.qualite.toLowerCase() : "") : "",
-    p && p.contact ? "Interlocuteur : " + p.contact : "",
-    r.tel || (p && p.tel) ? "Téléphone : " + (r.tel || p.tel) : "",
-    p && p.mail ? "E-mail : " + p.mail : "",
-    "Adresse : " + (r.adresse || [r.cp, r.ville].filter(Boolean).join(" ")),
-    p && p.activite ? "Activité : " + p.activite + (p.naf ? " (NAF " + p.naf + ")" : "") : "",
-    p && p.creation ? (p.aVenir ? "Démarrage : " : "Création : ") + dateTexte(p.creation) : "",
-    p && p.effectif ? "Effectif : " + p.effectif : "",
-    q ? "Qualification : " + q : "",
-    r.note ? "Note : " + r.note : "",
-    "Pris par : " + (r.prisPar || "l'équipe") + (c ? ", campagne « " + c.nom + " »" : "") + (r.creeLe ? ", le " + dateTexte(r.creeLe.slice(0, 10)) : "")
-  ].filter(Boolean).join("\n");
-}
+// Le texte vient du modèle de l'espace (08c-appels-pro.js) : la direction le règle pour toute l'équipe.
 async function copierPourCrm(r) {
   const ok = await copierTexte(texteCrm(r));
   toast(ok ? "Rendez-vous copié : collez-le dans le CRM." : "La copie n'a pas fonctionné : ouvrez le rendez-vous pour recopier les informations.", ok ? null : "erreur",

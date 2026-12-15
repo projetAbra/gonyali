@@ -316,11 +316,14 @@ function ouvrirRdvFiche(r) {
         p ? h("button", { class: "btn btn-petit", type: "button", onclick: () => { montrerOnglet("prospects"); ouvrirFiche(p); } }, icone("fiche"), "La fiche") : null),
       occupe ? null : h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "CRM"),
         h("div", { class: "actions" }, h("button", { class: "btn btn-petit" + (r.crm ? "" : " btn-plein"), type: "button", onclick: () => copierPourCrm(r) }, icone("copier"), "Copier pour le CRM"),
-          h("button", { class: "btn btn-petit", type: "button", "aria-pressed": String(!!r.crm), onclick: () => majRdv(r, { crm: !r.crm, crmPar: monNom() || "", crmLe: new Date().toISOString() }) }, icone("coche"), r.crm ? "Saisi dans le CRM" + (r.crmPar ? " (" + r.crmPar + ")" : "") : "Marquer saisi"))),
+          h("button", { class: "btn btn-petit", type: "button", "aria-pressed": String(!!r.crm), onclick: () => majRdv(r, { crm: !r.crm, crmPar: monNom() || "", crmLe: new Date().toISOString() }) }, icone("coche"), r.crm ? "Saisi dans le CRM" + (r.crmPar ? " (" + r.crmPar + ")" : "") : "Marquer saisi"),
+          h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => ouvrirModeleCrm() }, "Modèle de copie"))),
+      occupe ? null : blocPassation(r),
       occupe || r.statut === "annule" || r.date < aujourdhui() ? null : h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Confirmer au client"),
         h("p", { class: "aide" }, messageConfirmation(r)), h("div", { class: "actions" }, liensConfirmation(r))),
       segments,
       occupe || r.type === "visite" || (r.statut === "prevu" && r.date > aujourdhui()) ? null : blocResultat(r),
+      occupe ? null : blocRetour(r),
       h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Commercial"), choixCom), h("label", { class: "champ" }, h("span", null, "Durée"), duree)),
       h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Date"), date), h("label", { class: "champ" }, h("span", null, "Heure"), heure)),
       h("label", { class: "champ" }, h("span", null, "Note"), note),
@@ -397,6 +400,17 @@ function ouvrirPriseRdv(p, ctx) {
   const duree = h("select", { class: "saisie", "aria-label": "Durée" }, DUREES.map((d) => h("option", { value: d, selected: d === 60 ? "selected" : null }, dureeTexte(d))));
   const note = h("textarea", { class: "saisie", placeholder: "Objet du rendez-vous, interlocuteur, besoin", "aria-label": "Note" });
   note.value = ctx.note || "";
+  // La passation au commercial : qui sera là, ce qui l'intéresse, à quoi faire attention. Les objections de l'appel suivent.
+  const passInterlocuteur = h("input", { class: "saisie", value: p ? p.contact || p.dirigeant || "" : "", placeholder: "Nom et fonction", "aria-label": "Interlocuteur au rendez-vous" });
+  const passBesoin = h("input", { class: "saisie", placeholder: "Ce qui l'intéresse, ce qui déclenche le rendez-vous", "aria-label": "Besoin exprimé" });
+  const passAttention = h("input", { class: "saisie", placeholder: "Concurrent en place, horaires, documents à apporter", "aria-label": "Points d'attention" });
+  const objectionsAppel = Array.isArray(ctx.objections) ? ctx.objections.slice() : [];
+  const passation = h("details", { class: "bloc passation", open: ctx.campagne ? "" : null }, h("summary", { class: "titre-section", style: { cursor: "pointer", listStyle: "revert" } }, "Passation au commercial"),
+    h("div", { style: { display: "grid", gap: "10px", marginTop: "8px" } },
+      h("label", { class: "champ" }, h("span", null, "Interlocuteur au rendez-vous"), passInterlocuteur),
+      h("label", { class: "champ" }, h("span", null, "Besoin exprimé"), passBesoin),
+      h("label", { class: "champ" }, h("span", null, "Points d'attention"), passAttention),
+      objectionsAppel.length ? h("p", { class: "aide" }, "Objections levées à l'appel : " + enListe(objectionsAppel) + ".") : null));
   const creneaux = h("div", { class: "creneaux" });
   const dessinerCreneaux = () => {
     vider(creneaux);
@@ -447,7 +461,8 @@ function ouvrirPriseRdv(p, ctx) {
     creneaux,
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Commercial"), choixCom, nouveau), h("label", { class: "champ" }, h("span", null, "Durée"), duree)),
     h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Date"), date), h("label", { class: "champ" }, h("span", null, "Heure"), heure)),
-    h("label", { class: "champ" }, h("span", null, "Note"), note));
+    h("label", { class: "champ" }, h("span", null, "Note"), note),
+    p ? passation : null);
   return dialogue(p ? "Rendez-vous avec " + nomAffiche(p) : "Ajouter un rendez-vous", corps, [{ texte: "Annuler", valeur: false }, { texte: "Enregistrer le rendez-vous", valeur: true, classe: "btn-plein",
     verifier: () => {
       if (!cible) return "Choisissez l'entreprise ou l'adresse du rendez-vous.";
@@ -459,8 +474,9 @@ function ouvrirPriseRdv(p, ctx) {
     const c = !com.length || choixCom.value === "+" ? commercialParNom(nouveau.value, true) : commercialDe(choixCom.value);
     const r = ajouterRdv({ type: "rdv", date: date.value, heure: heure.value, duree: Number(duree.value), commercial: c.id, prospectId: cible.prospect ? cible.prospect.id : "",
       titre: cible.titre, adresse: cible.adresse || "", cp: cible.cp || "", ville: cible.ville || "", tel: cible.tel || "", lat: posDe(cible) ? cible.lat : null, lon: posDe(cible) ? cible.lon : null,
-      note: note.value.trim(), source: ctx.campagne ? "phoning" : "manuel", campagne: ctx.campagne || "", prisPar: appelantActuel(ctx.par) });
-    if (cible.prospect) noterAppel(cible.prospect, "rdv", { campagne: ctx.campagne || "", par: ctx.par || "", note: ctx.note !== undefined ? ctx.note : undefined });
+      note: note.value.trim(), source: ctx.campagne ? "phoning" : "manuel", campagne: ctx.campagne || "", prisPar: appelantActuel(ctx.par),
+      passation: p ? { interlocuteur: passInterlocuteur.value.trim(), besoin: passBesoin.value.trim(), attention: passAttention.value.trim(), objections: objectionsAppel } : null });
+    if (cible.prospect) noterAppel(cible.prospect, "rdv", { campagne: ctx.campagne || "", par: ctx.par || "", note: ctx.note !== undefined ? ctx.note : undefined, objections: objectionsAppel });
     enregistrerAgenda();
     toast("Rendez-vous le " + jourTexte(r.date) + " à " + heureTexte(minutesDe(r.heure)) + " avec " + c.nom + ".", null, { texte: "Copier pour le CRM", fn: () => copierPourCrm(r) });
     return true;

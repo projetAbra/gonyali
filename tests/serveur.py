@@ -37,12 +37,14 @@ def main():
         lancer([binaire("pg_ctl"), "-D", donnees, "-o", "'-k %s -p %s -c listen_addresses='" % (dossier, port), "-l", str(dossier / "journal"), "-w", "start"])
         psql = [binaire("psql"), "-h", str(dossier), "-p", port, "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-q"]
         subprocess.run(psql + ["-c", "create database essai"], check=True, capture_output=True, text=True)
-        for f in (ICI / "serveur" / "stubs.sql", RACINE / "serveur" / "schema.sql", ICI / "serveur" / "organisation.sql"):
+        for f in (ICI / "serveur" / "stubs.sql", RACINE / "serveur" / "schema.sql", ICI / "serveur" / "organisation.sql", ICI / "serveur" / "missions.sql"):
             r = subprocess.run(psql + ["-d", "essai", "-f", str(f)], capture_output=True, text=True)
             if r.returncode:
                 sys.exit("%s : %s" % (f.name, r.stderr.strip()))
             if f.name == "organisation.sql":
                 assert "ORGANISATION OK" in r.stderr, r.stderr
+            if f.name == "missions.sql":
+                assert "MISSIONS OK" in r.stderr, r.stderr
     finally:
         try:
             lancer([binaire("pg_ctl"), "-D", donnees, "-m", "immediate", "stop"])
@@ -50,7 +52,7 @@ def main():
             pass
         time.sleep(.3)
         shutil.rmtree(dossier, ignore_errors=True)
-    print("Gonyali : droits du serveur OK (postes, régions, équipes, objets d'encadrement).")
+    print("Gonyali : droits du serveur OK (postes, régions, équipes, missions cumulées, objets d'encadrement).")
 
 
 if __name__ == "__main__":

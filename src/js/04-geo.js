@@ -193,8 +193,9 @@ function secteurs(points, n) {
   return groupes;
 }
 
-// Une géométrie allégée (Douglas-Peucker, tolérance en degrés, environ 70 m par défaut) et arrondie au mètre : le contour
-// d'un temps de route reste fidèle et se partage sans peser. Un anneau qui deviendrait dégénéré garde ses points.
+// Une géométrie allégée (Douglas-Peucker, tolérance en degrés, environ 3 m par défaut) et arrondie au mètre : le contour
+// d'un temps de route perd ses points alignés sans s'écarter de celui de l'IGN, et se partage sans peser.
+// Un anneau qui deviendrait dégénéré garde ses points.
 function simplifierAnneau(a, tol) {
   const n = a.length;
   if (n <= 8) return a.map((c) => [Math.round(c[0] * 1e5) / 1e5, Math.round(c[1] * 1e5) / 1e5]);
@@ -217,7 +218,7 @@ function simplifierAnneau(a, tol) {
   return r.length >= 4 ? r : a;
 }
 function simplifierGeometrie(g, tol) {
-  const t = tol || 0.0007;
+  const t = tol || 0.00003;
   if (!g) return g;
   if (g.type === "Polygon") return { type: "Polygon", coordinates: g.coordinates.map((a) => simplifierAnneau(a, t)) };
   if (g.type === "MultiPolygon") return { type: "MultiPolygon", coordinates: g.coordinates.map((p) => p.map((a) => simplifierAnneau(a, t))) };

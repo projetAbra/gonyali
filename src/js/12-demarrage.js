@@ -398,7 +398,7 @@ function ouvrirPalette() {
   const pal = $("#palette"), v = $("#voile");
   if (!appPrete || !pal.hidden) return;
   vider(pal);
-  const champ = h("input", { type: "search", placeholder: "Un prospect, une commune, une action", "aria-label": "Recherche rapide" });
+  const champ = h("input", { type: "search", placeholder: "Un prospect, une action, ou « boulangeries Caen moins de 6 mois »", "aria-label": "Recherche rapide" });
   const ul = h("ul", { role: "listbox" });
   let choix = [], i = 0;
   const actions = [
@@ -411,12 +411,18 @@ function ouvrirPalette() {
     ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
-  const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { v.hidden = true; }); };
+  const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { if (!dialogueEstOuvert()) v.hidden = true; }); };
   const remplir = () => {
     const q = normaliser(champ.value), mots = q.split(" ").filter(Boolean);
     choix = [];
     actions.filter((a) => !q || normaliser(a[0]).includes(q)).slice(0, q ? 4 : 8).forEach((a) => choix.push({ t: a[0], s: "Action", ic: a[1], fn: a[2] }));
     if (q) {
+      // Une phrase comprise devient des filtres : on la propose en premier, avec le nombre de prospects qu'elle donne.
+      const r = mots.length >= 2 ? interpreterRecherche(champ.value) : null;
+      if (r && r.compris && (r.morceaux.length >= 2 || r.creations)) {
+        const n = r.creations ? null : compterAvec(filtresDeRecherche(r));
+        choix.unshift({ t: (r.creations ? "Créations récentes : " : "Filtrer : ") + r.morceaux.join(", "), s: n === null ? "Sur la carte" : pluriel(n, "prospect"), ic: "filtre", fn: () => appliquerRecherche(r) });
+      }
       etat.prospects.filter((p) => mots.every((m) => p.cherche.includes(m))).slice(0, 6).forEach((p) => choix.push({ t: nomAffiche(p), s: [p.activite, p.ville].filter(Boolean).join(", "), ic: "fiche", fn: () => { montrerOnglet("prospects"); ouvrirFiche(p); carte.allerA(p); } }));
       const communes = {};
       etat.prospects.forEach((p) => { if (p.ville && normaliser(p.ville).includes(q)) { const k = p.cleCommune; communes[k] = communes[k] || { nom: p.ville, cp: p.cp, n: 0 }; communes[k].n++; } });
@@ -593,6 +599,7 @@ async function demarrer() {
     if (e.key === "Escape" && carte.outil) carte.choisirOutil("");
   });
   const deja = await chargerTout();
+  await chargerVues();
   const couche = (await stock.lire("creations")) || {};
   if (deja) {
     ouvrirApp(false);

@@ -509,7 +509,8 @@ def main():
         dlgb.locator(".actions .btn-plein").click()
         expect(b.locator("#app")).to_be_visible(timeout=15000)
         expect(b.locator("#compteur")).to_have_count(1)
-        b.wait_for_function("() => document.querySelector('#v-prospects .grand-chiffre') && /68/.test(document.querySelector('#v-prospects').innerText)", timeout=15000)
+        # Le grand chiffre est un compteur à rouleaux : sa valeur se lit dans son aria-label.
+        b.wait_for_function("() => { const r = document.querySelector('#v-prospects .grand-chiffre [aria-label]'); return r && r.getAttribute('aria-label') === '68'; }", timeout=15000)
         uid_ines = faux.users["ines@exemple.fr"]["id"]
         for _ in range(40):
             if faux.membre(next(iter(faux.espaces)), uid_ines).get("poste") == "teleprospecteur":

@@ -339,6 +339,14 @@ select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
 <style>
 /* ---------- Listes, fiches, campagnes, agenda ---------- */
 .rang { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 11px; align-items: start; width: 100%; padding: 12px 14px; border: 0; background: none; text-align: left; color: inherit; cursor: pointer; }
+.liste-prospects > .rang { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+.avatar-mini { width: 22px; height: 22px; font-size: 11px; background: var(--teinte-bleu, var(--remplissage)); }
+.recherche-collee { position: sticky; top: -14px; z-index: 5; margin: -6px -14px 0; padding: 8px 14px; border-radius: 0 0 16px 16px;
+  background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); }
+.vues-enregistrees .puces { gap: 6px; }
+.aide-fermable { position: relative; padding-right: 40px; }
+.fermer-aide { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; min-height: 28px; }
+.fermer-aide svg.ic { width: 14px; height: 14px; }
 .rang:hover { background: var(--remplissage-2); }
 .rang > i { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; }
 .rang strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.018em; }
@@ -554,6 +562,32 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 .tableau th, .tableau td { padding: 9px 10px; text-align: right; box-shadow: inset 0 -.5px 0 var(--separateur); font-variant-numeric: tabular-nums; }
 .tableau th[scope="row"], .tableau thead th:nth-child(-n+2) { text-align: left; }
 .tableau thead th { font-size: 12.5px; font-weight: 600; color: var(--texte-2); }
+/* La vue tableau des prospects : par-dessus la carte, sur ordinateur. */
+.ecran-large { position: fixed; inset: 12px; z-index: 1350; display: grid; grid-template-rows: auto auto minmax(0, 1fr); border-radius: 22px; overflow: hidden;
+  background: var(--fond); box-shadow: var(--ombre-haute); }
+.tableau-haut { display: flex; align-items: center; gap: 12px; padding: 14px 18px 10px; }
+.tableau-titre { display: grid; min-width: 0; }
+.tableau-titre h2 { margin: 0; font-size: 24px; letter-spacing: -0.03em; }
+.tableau-outils { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.menu-colonnes { position: relative; }
+.menu-colonnes > summary { list-style: none; cursor: pointer; }
+.menu-colonnes > summary::-webkit-details-marker { display: none; }
+.liste-colonnes { position: absolute; right: 0; top: calc(100% + 6px); z-index: 2; min-width: 220px; max-height: 60vh; overflow-y: auto; padding: 6px; border-radius: 14px;
+  background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); box-shadow: var(--ombre-haute); }
+.liste-colonnes .ligne { min-height: 38px; font-size: 15px; }
+.tableau-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; background: var(--teinte-bleu, var(--remplissage-2)); }
+.tableau-corps { overflow: auto; padding: 0 18px 18px; overscroll-behavior: contain; }
+.tableau-prospects { border-radius: 14px; }
+.tableau-prospects th, .tableau-prospects td { text-align: left; white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+.tableau-prospects thead th { position: sticky; top: 0; z-index: 1; background: var(--plein); }
+.tableau-prospects tbody tr { cursor: pointer; }
+.tableau-prospects tbody tr:hover { background: var(--remplissage-2); }
+.tableau-prospects tr.cochee { background: var(--teinte-bleu, var(--remplissage)); }
+.tableau-prospects .case { width: 34px; text-align: center; }
+.tri-colonne { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.tri-colonne .sens { font-size: 9px; }
+.tableau-fin { padding: 10px 0; text-align: center; }
+@media (max-width: 999px) { .seulement-large { display: none; } }
 .tableau tbody th { font-weight: 600; }
 /* ---------- Téléphone et tablette : la carte plein écran, le panneau devient une feuille ---------- */
 @media (max-width: 1000px) {
@@ -686,6 +720,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 <div class="dialogue" id="dialogue" role="dialog" aria-modal="true" aria-labelledby="dialogue-titre" hidden></div>
 <div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Recherche rapide" hidden></div>
 <div class="appels" id="appels" hidden></div>
+<section class="ecran-large" id="tableau" aria-label="Tableau des prospects" hidden></section>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>

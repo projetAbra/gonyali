@@ -426,7 +426,7 @@ function defautProspect(k) {
   return "";
 }
 function rangerEtat(id, e) {
-  const vide = !e.statut && !e.note && !e.rappel && !e.groupe && !(e.appels && e.appels.length) && !(e.qualif && Object.keys(e.qualif).length);
+  const vide = !e.statut && !e.note && !e.rappel && !e.groupe && !e.responsable && !(e.appels && e.appels.length) && !(e.qualif && Object.keys(e.qualif).length);
   if (vide) delete etat.etats[id]; else etat.etats[id] = e;
 }
 const APPLIQUER = {

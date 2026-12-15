@@ -27,7 +27,7 @@ function lireSignauxCrea(t) {
 
 const creations = {
   index: null, naf: {}, feuilles: [], tuiles: new Map(), enCours: new Map(), etat: "", actif: false,
-  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false },
+  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false, dep: "", age: 0 },
   couche: null, mode: "", bulles: [], dessines: [], choisi: null, chargement: 0, prete: false,
 
   // Le bouton de la carte et les réglages gardés sur l'appareil.
@@ -125,6 +125,8 @@ const creations = {
     if (f.signaux && !x.sg.length) return false;
     if (f.salaries && !x.emp) return false;
     if (f.section && sectionDe(x.naf) !== f.section) return false;
+    if (f.dep && depCreation(x) !== f.dep) return false;
+    if (f.age && (!x.creation || moisDepuis(x.creation) >= f.age)) return false;
     return true;
   },
   dessiner() {
@@ -165,6 +167,11 @@ const creations = {
     const r = await fetch(CREA_BASE + "t/" + cle + ".tsv.gz");
     if (!r.ok) throw new Error("HTTP " + r.status);
     const octets = new Uint8Array(await r.arrayBuffer());
+    // Dans un fil à part si possible : la carte reste fluide pendant qu'une grosse tuile se lit.
+    if (lecteurTuiles.pret()) {
+      try { this.ranger(cle, await lecteurTuiles.lire(octets, this.colonnes, this.index.depuis)); return; }
+      catch (e) { lecteurTuiles.echec = true; }
+    }
     let texte;
     // Le serveur peut avoir déjà décompressé : on ne décompresse que ce qui commence par la signature gzip.
     if (octets[0] === 0x1f && octets[1] === 0x8b) texte = await new Response(new Blob([octets]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
@@ -179,6 +186,9 @@ const creations = {
         tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"),
         sg: c.signaux === undefined ? [] : lireSignauxCrea(v[c.signaux]) });
     }
+    this.ranger(cle, points);
+  },
+  ranger(cle, points) {
     this.tuiles.set(cle, { points, vu: Date.now() });
     if (this.tuiles.size > CREA_TUILES_GARDEES) {
       const vieilles = Array.from(this.tuiles.entries()).sort((a, b) => a[1].vu - b[1].vu).slice(0, this.tuiles.size - CREA_TUILES_GARDEES);
@@ -244,6 +254,59 @@ const creations = {
   }
 };
 
+// Le département d'une entreprise, d'après le code de sa commune (trois chiffres outre-mer, 2A et 2B en Corse).
+function depCreation(x) { const c = x.insee || ""; return c.indexOf("97") === 0 ? c.slice(0, 3) : c.slice(0, 2); }
+/* ---------- La lecture des tuiles dans un fil à part ----------
+   Le code du fil est la fonction lireTuileTravail ci-dessous, envoyée telle quelle : elle ne dépend de rien d'autre. */
+const lecteurTuiles = {
+  w: null, n: 0, attente: new Map(), echec: false,
+  pret() {
+    if (this.w) return true;
+    if (this.echec || typeof Worker === "undefined" || typeof Blob === "undefined") return false;
+    try {
+      const url = URL.createObjectURL(new Blob(["(" + lireTuileTravail.toString() + ")();"], { type: "text/javascript" }));
+      this.w = new Worker(url);
+      this.w.onmessage = (e) => {
+        const p = this.attente.get(e.data.id);
+        if (!p) return;
+        this.attente.delete(e.data.id);
+        if (e.data.erreur) p.non(new Error(e.data.erreur)); else p.oui(e.data.points);
+      };
+      this.w.onerror = () => { this.echec = true; this.w = null; this.attente.forEach((p) => p.non(new Error("fil de lecture indisponible"))); this.attente.clear(); };
+    } catch (e) { this.echec = true; this.w = null; }
+    return !!this.w;
+  },
+  lire(octets, colonnes, depuis) {
+    return new Promise((oui, non) => {
+      const id = ++this.n;
+      this.attente.set(id, { oui, non });
+      this.w.postMessage({ id, octets, colonnes, depuis }, [octets.buffer]);
+    });
+  }
+};
+function lireTuileTravail() {
+  const iso = (c) => (c && c.length === 8 ? c.slice(0, 4) + "-" + c.slice(4, 6) + "-" + c.slice(6) : "");
+  const codes = { t: 1, o: 1, s: 1 };
+  self.onmessage = async (e) => {
+    const { id, octets, colonnes: c, depuis } = e.data;
+    try {
+      let texte;
+      if (octets[0] === 0x1f && octets[1] === 0x8b) texte = await new Response(new Blob([octets]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+      else texte = new TextDecoder().decode(octets);
+      const points = [];
+      for (const l of texte.split("\n")) {
+        if (!l) continue;
+        const v = l.split("\t");
+        const d = v[c.drapeaux] || "", ap = iso(v[c.apparition]);
+        const sg = c.signaux === undefined || !v[c.signaux] ? [] : v[c.signaux].split(",").map((m) => { const x = m.split(":"); return codes[x[0]] ? { code: x[0], date: iso(x[1]) } : null; }).filter(Boolean);
+        points.push({ siret: v[c.siret], nom: v[c.nom], enseigne: v[c.enseigne], naf: v[c.naf], creation: iso(v[c.creation]),
+          lat: +v[c.lat], lon: +v[c.lon], adresse: v[c.adresse], cp: v[c.cp], commune: v[c.commune], insee: v[c.insee], nature: v[c.nature],
+          tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"), sg });
+      }
+      self.postMessage({ id, points });
+    } catch (er) { self.postMessage({ id, erreur: String(er && er.message || er) }); }
+  };
+}
 function latTuile(y, n) { const t = Math.PI - 2 * Math.PI * y / n; return 180 / Math.PI * Math.atan(.5 * (Math.exp(t) - Math.exp(-t))); }
 function isoCompact(c) { return c && c.length === 8 ? c.slice(0, 4) + "-" + c.slice(4, 6) + "-" + c.slice(6) : ""; }
 function court(n) {
@@ -297,7 +360,11 @@ const CoucheCreations = L.Layer.extend({
   bulles(ctx, m, taille, coul) {
     const groupes = [];
     if (creations.mode === "deps") {
-      creations.deps.forEach((d) => { const n = creations.combien(d), nv = creations.filtres.nouvelles ? n : d.nv; if (n) groupes.push({ lat: d.lat, lon: d.lon, n, nv, boite: d.boite }); });
+      creations.deps.forEach((d) => {
+        if (creations.filtres.dep && d.code !== creations.filtres.dep) return;
+        const n = creations.combien(d), nv = creations.filtres.nouvelles ? n : d.nv;
+        if (n) groupes.push({ lat: d.lat, lon: d.lon, n, nv, boite: d.boite });
+      });
     } else {
       const pas = 84, cases = new Map();
       creations.feuillesDans(m.getBounds().pad(.2)).forEach((t) => {
@@ -488,16 +555,26 @@ function construireCreations(el) {
   const choixSection = h("select", { class: "saisie", "aria-label": "Secteur d'activité", "data-k": "secteur", onchange: (e) => { f.section = e.target.value; changer(); } },
     h("option", { value: "" }, "Tous les secteurs"), Object.keys(SECTIONS).map((k) => h("option", { value: k, selected: f.section === k ? "selected" : null }, SECTIONS[k])));
   el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Secteur d'activité"), choixSection));
+  const choixDep = h("select", { class: "saisie", "aria-label": "Département", "data-k": "departement", onchange: (e) => {
+    f.dep = e.target.value; changer();
+    const d = f.dep && c.deps.find((y) => y.code === f.dep);
+    if (d) carte.map.flyToBounds(d.boite, Object.assign({ duration: REDUIT ? 0 : .8 }, carte.marges()));
+  } }, h("option", { value: "" }, "Toute la France"),
+    c.deps.slice().sort((a, b) => a.code.localeCompare(b.code)).map((d) => h("option", { value: d.code, selected: f.dep === d.code ? "selected" : null }, nomDepartement(d.code))));
+  el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Département"), choixDep));
+  el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Créées depuis moins de"),
+    h("div", { class: "puces" }, [[3, "3 mois"], [6, "6 mois"], [12, "1 an"]].map(([m, t]) => puce(t, f.age === m, () => { f.age = f.age === m ? 0 : m; changer(); })))));
 
   // Ce que montre la carte, et l'ajout aux prospects.
   const cible = c.cible();
   let texte, liste = [];
   if (!c.actif) texte = "Activez l'affichage pour voir les créations sur la carte.";
   else if (c.mode === "deps") {
-    const n = c.deps.reduce((t, d) => t + c.combien(d), 0);
-    texte = pluriel(n, "entreprise") + " en France avec ces réglages" + (n !== ix.total ? ", " + fmt.format(ix.total) + " en tout" : "") + ". Touchez une bulle pour vous en approcher.";
+    const n = c.deps.reduce((t, d) => t + (f.dep && d.code !== f.dep ? 0 : c.combien(d)), 0);
+    texte = pluriel(n, "entreprise") + (f.dep ? " dans le département " + nomDepartement(f.dep) : " en France") + " avec ces réglages" + (n !== ix.total && !f.dep ? ", " + fmt.format(ix.total) + " en tout" : "")
+      + (f.age || f.section || f.salaries ? " (avant les filtres d'ancienneté, de secteur et de salariés, appliqués de près)" : "") + ". Touchez une bulle pour vous en approcher.";
   }
-  else if (c.mode === "bulles") texte = "Environ " + pluriel(c.estimation, "entreprise") + " dans cette vue" + (f.section || f.salaries ? " (avant le filtre du secteur et des salariés)" : "") + ". Zoomez pour les voir une à une.";
+  else if (c.mode === "bulles") texte = "Environ " + pluriel(c.estimation, "entreprise") + " dans cette vue" + (f.section || f.salaries || f.age || f.dep ? " (avant les filtres appliqués de près)" : "") + ". Zoomez pour les voir une à une.";
   else {
     liste = c.pointsDe(c.feuillesDans(carte.map.getBounds()).map((t) => t.cle)).filter((x) => c.passe(x) && cible.dedans(x));
     const nv = liste.filter((x) => x.nouvelle).length;

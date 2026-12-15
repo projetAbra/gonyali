@@ -112,7 +112,7 @@ function rendreProspects() {
     u.champ = h("input", { class: "saisie", type: "search", placeholder: "Nom, activité, ville, dirigeant, SIREN", "aria-label": "Chercher dans les prospects" });
     u.champ.addEventListener("input", plusTard(() => { etat.filtres.texte = u.champ.value; listeMax = 50; recalculer(); }, 180));
     u.reste = h("div", { style: { display: "grid", gap: "18px" } });
-    ajouter(v, [h("div", { class: "entete-vue" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende, u.indic), u.champ, u.reste]);
+    ajouter(v, [h("div", { class: "entete-vue entete-prospects" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende, u.indic), h("div", { class: "recherche-collee" }, u.champ), u.reste]);
     u.pret = true;
   }
   if (document.activeElement !== u.champ && u.champ.value !== f.texte) u.champ.value = f.texte;
@@ -138,6 +138,8 @@ function rendreProspects() {
     r.appendChild(h("div", { class: "alerte bleue" }, icone("telephone"), h("p", null, "Seulement la campagne « " + (c ? c.nom : "supprimée") + " »."),
       h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.campagne = ""; recalculer(); } }, "Retirer")));
   }
+  // Les vues enregistrées : un geste pour revenir à une sélection.
+  r.appendChild(blocVues());
   // La zone.
   r.appendChild(h("div", { class: "zone-pill" }, icone("cible"), h("p", null, texteZone()),
     etat.zone ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer") : null));
@@ -157,6 +159,7 @@ function rendreProspects() {
     puce("Avec téléphone", f.coord === "tel", () => { f.coord = f.coord === "tel" ? "" : "tel"; listeMax = 50; recalculer(); }),
     puce("Moins de 6 mois", f.age === 6, () => { f.age = f.age === 6 ? null : 6; listeMax = 50; recalculer(); }),
     puce("Jamais appelés", f.statuts.length === 1 && f.statuts[0] === "", () => { f.statuts = f.statuts.length === 1 && f.statuts[0] === "" ? [] : [""]; listeMax = 50; recalculer(); }),
+    partageActif() && etat.prospects.some((p) => responsableDe(p) === monId()) ? puce("Attribués à moi", f.responsable === "moi", () => { f.responsable = f.responsable === "moi" ? "" : "moi"; listeMax = 50; recalculer(); }) : null,
     h("button", { class: "puce", type: "button", "aria-pressed": String(n > 0), onclick: ouvrirFiltres }, icone("filtre"), n ? "Filtres (" + n + ")" : "Tous les filtres")));
   // Ce qu'on fait de la sélection.
   const avecTel = sel.filter((p) => p.tel).length;
@@ -164,7 +167,8 @@ function rendreProspects() {
     estGerant() ? h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("telephone"), "Lancer une campagne")
       : h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => appelerSelection() }, icone("telephone"), "Appeler la sélection"),
     h("button", { class: "btn", type: "button", disabled: sel.length < 2 || null, onclick: () => ouvrirSecteurs() }, icone("groupe"), "Secteurs"),
-    h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter")));
+    h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter"),
+    h("button", { class: "btn seulement-large", type: "button", disabled: !sel.length || null, onclick: () => ouvrirTableau() }, icone("liste"), "Tableau")));
   // La liste.
   if (!sel.length) {
     r.appendChild(h("p", { class: "aide" }, total ? "Aucun prospect ne passe les filtres. Élargissez la zone ou retirez un filtre." : "Importez un export Excel de prospects, ou ajoutez des créations récentes depuis la carte."));
@@ -173,9 +177,26 @@ function rendreProspects() {
   const tri = h("select", { class: "saisie", "aria-label": "Trier la liste", style: { width: "auto", minHeight: "34px", padding: "4px 34px 4px 12px", fontSize: "14px" },
     onchange: (e) => { etat.tri = e.target.value; trier(etat.selection); listeMax = 50; rendreProspects(); enregistrerTout(); } },
     TRIS.filter(([k]) => k !== "distance" || (etat.zone && etat.zone.centre)).map(([k, t]) => h("option", { value: k, selected: etat.tri === k ? "selected" : null }, t)));
+  const groupe = h("div", { class: "groupe-liste liste-prospects" }, sel.slice(0, listeMax).map(rangDe));
   r.appendChild(h("div", { class: "bloc" }, h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" } }, h("h3", { class: "titre-section" }, "Dans l'ordre de la liste"), tri),
-    h("div", { class: "groupe-liste" }, sel.slice(0, listeMax).map(rangDe))));
-  if (sel.length > listeMax) r.appendChild(h("button", { class: "btn", type: "button", onclick: () => { listeMax += 100; rendreProspects(); } }, "Afficher " + fmt.format(Math.min(100, sel.length - listeMax)) + " de plus"));
+    groupe));
+  if (sel.length > listeMax) {
+    // La suite arrive toute seule en défilant ; le bouton reste pour le clavier.
+    const plus = h("button", { class: "btn", type: "button", onclick: () => { listeMax += 200; rendreProspects(); } }, "Afficher " + fmt.format(Math.min(200, sel.length - listeMax)) + " de plus");
+    r.appendChild(plus);
+    if ("IntersectionObserver" in window) {
+      const obs = new IntersectionObserver((e) => {
+        if (!e[0].isIntersecting || prospectsUi.listeVue !== groupe) return;
+        const de = listeMax;
+        listeMax = Math.min(sel.length, listeMax + 200);
+        sel.slice(de, listeMax).forEach((p) => groupe.appendChild(rangDe(p)));
+        if (listeMax >= sel.length) { obs.disconnect(); plus.remove(); }
+        else plus.textContent = fr("Afficher " + fmt.format(Math.min(200, sel.length - listeMax)) + " de plus");
+      }, { root: $("#v-prospects"), rootMargin: "800px" });
+      obs.observe(plus);
+    }
+  }
+  prospectsUi.listeVue = groupe;
 }
 function rangDe(p) {
   const e = etatDe(p), d = distanceCentre(p);
@@ -186,7 +207,8 @@ function rangDe(p) {
     h("i", { style: { background: carte.couleurDe(p) } }),
     h("div", null, h("strong", null, nomAffiche(p)), h("span", { class: "sous" }, sous),
       p.tel ? h("div", { class: "liens" }, h("a", { href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, icone("telephone"), p.tel)) : null),
-    h("div", { class: "droite" }, verrouDe(p.id) ? h("span", { class: "pastille en-appel", title: verrouDe(p.id).nom + " l'appelle en ce moment" }, icone("verrou"), verrouDe(p.id).nom) : e.statut ? pastilleStatut(e.statut) : null, barresPriorite(p)));
+    h("div", { class: "droite" }, verrouDe(p.id) ? h("span", { class: "pastille en-appel", title: verrouDe(p.id).nom + " l'appelle en ce moment" }, icone("verrou"), verrouDe(p.id).nom) : e.statut ? pastilleStatut(e.statut) : null,
+      e.responsable && partageActif() ? h("span", { class: "avatar avatar-mini", title: "Attribué à " + nomResponsable(e.responsable) }, initiale(nomResponsable(e.responsable))) : null, barresPriorite(p)));
 }
 function texteZone() {
   const z = etat.zone;
@@ -314,6 +336,7 @@ function construireFiche(el, p) {
       h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "" }) }, icone("calendrier"), "Prendre un RDV")),
     h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Statut"), statuts,
       e.statut === "rappeler" ? h("div", { class: "champ" }, h("span", null, "À rappeler le"), h("div", { class: "rappel-quand" }, rappel, rappelHeure)) : null),
+    blocAttribution(p),
     h("label", { class: "champ" }, h("span", null, "Note"), notes),
     blocReponses(e),
     rdvs.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Rendez-vous"), h("div", { class: "groupe-liste" }, rdvs.map((r) => {

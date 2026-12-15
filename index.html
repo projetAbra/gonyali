@@ -1000,6 +1000,14 @@ select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
 <style>
 /* ---------- Listes, fiches, campagnes, agenda ---------- */
 .rang { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 11px; align-items: start; width: 100%; padding: 12px 14px; border: 0; background: none; text-align: left; color: inherit; cursor: pointer; }
+.liste-prospects > .rang { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+.avatar-mini { width: 22px; height: 22px; font-size: 11px; background: var(--teinte-bleu, var(--remplissage)); }
+.recherche-collee { position: sticky; top: -14px; z-index: 5; margin: -6px -14px 0; padding: 8px 14px; border-radius: 0 0 16px 16px;
+  background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); }
+.vues-enregistrees .puces { gap: 6px; }
+.aide-fermable { position: relative; padding-right: 40px; }
+.fermer-aide { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; min-height: 28px; }
+.fermer-aide svg.ic { width: 14px; height: 14px; }
 .rang:hover { background: var(--remplissage-2); }
 .rang > i { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; }
 .rang strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.018em; }
@@ -1215,6 +1223,32 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 .tableau th, .tableau td { padding: 9px 10px; text-align: right; box-shadow: inset 0 -.5px 0 var(--separateur); font-variant-numeric: tabular-nums; }
 .tableau th[scope="row"], .tableau thead th:nth-child(-n+2) { text-align: left; }
 .tableau thead th { font-size: 12.5px; font-weight: 600; color: var(--texte-2); }
+/* La vue tableau des prospects : par-dessus la carte, sur ordinateur. */
+.ecran-large { position: fixed; inset: 12px; z-index: 1350; display: grid; grid-template-rows: auto auto minmax(0, 1fr); border-radius: 22px; overflow: hidden;
+  background: var(--fond); box-shadow: var(--ombre-haute); }
+.tableau-haut { display: flex; align-items: center; gap: 12px; padding: 14px 18px 10px; }
+.tableau-titre { display: grid; min-width: 0; }
+.tableau-titre h2 { margin: 0; font-size: 24px; letter-spacing: -0.03em; }
+.tableau-outils { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.menu-colonnes { position: relative; }
+.menu-colonnes > summary { list-style: none; cursor: pointer; }
+.menu-colonnes > summary::-webkit-details-marker { display: none; }
+.liste-colonnes { position: absolute; right: 0; top: calc(100% + 6px); z-index: 2; min-width: 220px; max-height: 60vh; overflow-y: auto; padding: 6px; border-radius: 14px;
+  background: var(--verre-fort); backdrop-filter: var(--flou); -webkit-backdrop-filter: var(--flou); box-shadow: var(--ombre-haute); }
+.liste-colonnes .ligne { min-height: 38px; font-size: 15px; }
+.tableau-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; background: var(--teinte-bleu, var(--remplissage-2)); }
+.tableau-corps { overflow: auto; padding: 0 18px 18px; overscroll-behavior: contain; }
+.tableau-prospects { border-radius: 14px; }
+.tableau-prospects th, .tableau-prospects td { text-align: left; white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+.tableau-prospects thead th { position: sticky; top: 0; z-index: 1; background: var(--plein); }
+.tableau-prospects tbody tr { cursor: pointer; }
+.tableau-prospects tbody tr:hover { background: var(--remplissage-2); }
+.tableau-prospects tr.cochee { background: var(--teinte-bleu, var(--remplissage)); }
+.tableau-prospects .case { width: 34px; text-align: center; }
+.tri-colonne { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.tri-colonne .sens { font-size: 9px; }
+.tableau-fin { padding: 10px 0; text-align: center; }
+@media (max-width: 999px) { .seulement-large { display: none; } }
 .tableau tbody th { font-weight: 600; }
 /* ---------- Téléphone et tablette : la carte plein écran, le panneau devient une feuille ---------- */
 @media (max-width: 1000px) {
@@ -1347,6 +1381,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 <div class="dialogue" id="dialogue" role="dialog" aria-modal="true" aria-labelledby="dialogue-titre" hidden></div>
 <div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Recherche rapide" hidden></div>
 <div class="appels" id="appels" hidden></div>
+<section class="ecran-large" id="tableau" aria-label="Tableau des prospects" hidden></section>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
@@ -2113,7 +2148,9 @@ function toast(texte, ton, action) {
 
 // Un dialogue construit dans la page. Renvoie la valeur du bouton choisi, ou null.
 // Un bouton peut porter « verifier » : s'il renvoie un message, le dialogue reste ouvert et l'affiche.
-let dialogueOuvert = 0;
+let dialogueOuvert = 0, dialoguesActifs = 0;
+// Un dialogue est-il ouvert en ce moment (sans attendre la fin de son animation de sortie) ?
+function dialogueEstOuvert() { return dialoguesActifs > 0; }
 function dialogue(titre, corps, boutons) {
   return new Promise((resoudre) => {
     const d = $("#dialogue"), v = $("#voile");
@@ -2122,11 +2159,15 @@ function dialogue(titre, corps, boutons) {
     let ferme = false, occupe = false;
     vider(d);
     const erreur = h("p", { class: "alerte rouge", role: "alert", hidden: true });
+    dialoguesActifs++;
     function fermer(val) {
       if (ferme) return;
       ferme = true;
+      dialoguesActifs = Math.max(0, dialoguesActifs - 1);
       document.removeEventListener("keydown", clavier, true);
-      Promise.all([anim.sortie(d, { echelle: .97 }), anim.sortie(v)]).then(() => { if (numero === dialogueOuvert) { d.hidden = true; v.hidden = true; } });
+      // Le dialogue et le voile se cachent chacun à la fin de leur sortie ; le voile reste si la palette s'en sert déjà.
+      anim.sortie(d, { echelle: .97 }).then(() => { if (numero === dialogueOuvert) d.hidden = true; });
+      anim.sortie(v).then(() => { if (numero === dialogueOuvert && $("#palette").hidden) v.hidden = true; });
       if (avant && avant.focus && document.body.contains(avant)) try { avant.focus(); } catch (e) { /* rien */ }
       resoudre(val);
     }
@@ -2219,14 +2260,14 @@ const anim = {
     G.killTweensOf(el);
     const de = { opacity: 0 };
     if (!REDUIT) { if (o.y) de.y = o.y; if (o.x) de.x = o.x; if (o.echelle) de.scale = o.echelle; }
-    return new Promise((ok) => G.fromTo(el, de, { opacity: 1, x: 0, y: 0, scale: 1, duration: REDUIT ? .12 : (o.duree || D.base), ease: EASE_OUT, clearProps: "transform,opacity", onComplete: ok }));
+    return new Promise((ok) => G.fromTo(el, de, { opacity: 1, x: 0, y: 0, scale: 1, duration: REDUIT ? .12 : (o.duree || D.base), ease: EASE_OUT, clearProps: "transform,opacity", onComplete: ok, onInterrupt: ok }));
   },
   sortie(el, o) {
     o = o || {};
     if (!el || !G) return Promise.resolve();
     const vers = { opacity: 0, duration: REDUIT ? .1 : (o.duree || .18), ease: EASE_EXIT };
     if (!REDUIT) { if (o.y) vers.y = o.y; if (o.x) vers.x = o.x; if (o.echelle) vers.scale = o.echelle; }
-    return new Promise((ok) => G.to(el, Object.assign(vers, { onComplete: () => { G.set(el, { clearProps: "transform,opacity" }); ok(); } })));
+    return new Promise((ok) => G.to(el, Object.assign(vers, { onComplete: () => { G.set(el, { clearProps: "transform,opacity" }); ok(); }, onInterrupt: ok })));
   },
   // Le pouce du sélecteur glisse sous le segment choisi (segmented-thumb : 8 images, sortie douce).
   pouce(pouce, bouton, instantane) {
@@ -4070,7 +4111,7 @@ function defautProspect(k) {
   return "";
 }
 function rangerEtat(id, e) {
-  const vide = !e.statut && !e.note && !e.rappel && !e.groupe && !(e.appels && e.appels.length) && !(e.qualif && Object.keys(e.qualif).length);
+  const vide = !e.statut && !e.note && !e.rappel && !e.groupe && !e.responsable && !(e.appels && e.appels.length) && !(e.qualif && Object.keys(e.qualif).length);
   if (vide) delete etat.etats[id]; else etat.etats[id] = e;
 }
 const APPLIQUER = {
@@ -5511,7 +5552,7 @@ function lireSignauxCrea(t) {
 
 const creations = {
   index: null, naf: {}, feuilles: [], tuiles: new Map(), enCours: new Map(), etat: "", actif: false,
-  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false },
+  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false, dep: "", age: 0 },
   couche: null, mode: "", bulles: [], dessines: [], choisi: null, chargement: 0, prete: false,
 
   // Le bouton de la carte et les réglages gardés sur l'appareil.
@@ -5609,6 +5650,8 @@ const creations = {
     if (f.signaux && !x.sg.length) return false;
     if (f.salaries && !x.emp) return false;
     if (f.section && sectionDe(x.naf) !== f.section) return false;
+    if (f.dep && depCreation(x) !== f.dep) return false;
+    if (f.age && (!x.creation || moisDepuis(x.creation) >= f.age)) return false;
     return true;
   },
   dessiner() {
@@ -5649,6 +5692,11 @@ const creations = {
     const r = await fetch(CREA_BASE + "t/" + cle + ".tsv.gz");
     if (!r.ok) throw new Error("HTTP " + r.status);
     const octets = new Uint8Array(await r.arrayBuffer());
+    // Dans un fil à part si possible : la carte reste fluide pendant qu'une grosse tuile se lit.
+    if (lecteurTuiles.pret()) {
+      try { this.ranger(cle, await lecteurTuiles.lire(octets, this.colonnes, this.index.depuis)); return; }
+      catch (e) { lecteurTuiles.echec = true; }
+    }
     let texte;
     // Le serveur peut avoir déjà décompressé : on ne décompresse que ce qui commence par la signature gzip.
     if (octets[0] === 0x1f && octets[1] === 0x8b) texte = await new Response(new Blob([octets]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
@@ -5663,6 +5711,9 @@ const creations = {
         tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"),
         sg: c.signaux === undefined ? [] : lireSignauxCrea(v[c.signaux]) });
     }
+    this.ranger(cle, points);
+  },
+  ranger(cle, points) {
     this.tuiles.set(cle, { points, vu: Date.now() });
     if (this.tuiles.size > CREA_TUILES_GARDEES) {
       const vieilles = Array.from(this.tuiles.entries()).sort((a, b) => a[1].vu - b[1].vu).slice(0, this.tuiles.size - CREA_TUILES_GARDEES);
@@ -5728,6 +5779,59 @@ const creations = {
   }
 };
 
+// Le département d'une entreprise, d'après le code de sa commune (trois chiffres outre-mer, 2A et 2B en Corse).
+function depCreation(x) { const c = x.insee || ""; return c.indexOf("97") === 0 ? c.slice(0, 3) : c.slice(0, 2); }
+/* ---------- La lecture des tuiles dans un fil à part ----------
+   Le code du fil est la fonction lireTuileTravail ci-dessous, envoyée telle quelle : elle ne dépend de rien d'autre. */
+const lecteurTuiles = {
+  w: null, n: 0, attente: new Map(), echec: false,
+  pret() {
+    if (this.w) return true;
+    if (this.echec || typeof Worker === "undefined" || typeof Blob === "undefined") return false;
+    try {
+      const url = URL.createObjectURL(new Blob(["(" + lireTuileTravail.toString() + ")();"], { type: "text/javascript" }));
+      this.w = new Worker(url);
+      this.w.onmessage = (e) => {
+        const p = this.attente.get(e.data.id);
+        if (!p) return;
+        this.attente.delete(e.data.id);
+        if (e.data.erreur) p.non(new Error(e.data.erreur)); else p.oui(e.data.points);
+      };
+      this.w.onerror = () => { this.echec = true; this.w = null; this.attente.forEach((p) => p.non(new Error("fil de lecture indisponible"))); this.attente.clear(); };
+    } catch (e) { this.echec = true; this.w = null; }
+    return !!this.w;
+  },
+  lire(octets, colonnes, depuis) {
+    return new Promise((oui, non) => {
+      const id = ++this.n;
+      this.attente.set(id, { oui, non });
+      this.w.postMessage({ id, octets, colonnes, depuis }, [octets.buffer]);
+    });
+  }
+};
+function lireTuileTravail() {
+  const iso = (c) => (c && c.length === 8 ? c.slice(0, 4) + "-" + c.slice(4, 6) + "-" + c.slice(6) : "");
+  const codes = { t: 1, o: 1, s: 1 };
+  self.onmessage = async (e) => {
+    const { id, octets, colonnes: c, depuis } = e.data;
+    try {
+      let texte;
+      if (octets[0] === 0x1f && octets[1] === 0x8b) texte = await new Response(new Blob([octets]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+      else texte = new TextDecoder().decode(octets);
+      const points = [];
+      for (const l of texte.split("\n")) {
+        if (!l) continue;
+        const v = l.split("\t");
+        const d = v[c.drapeaux] || "", ap = iso(v[c.apparition]);
+        const sg = c.signaux === undefined || !v[c.signaux] ? [] : v[c.signaux].split(",").map((m) => { const x = m.split(":"); return codes[x[0]] ? { code: x[0], date: iso(x[1]) } : null; }).filter(Boolean);
+        points.push({ siret: v[c.siret], nom: v[c.nom], enseigne: v[c.enseigne], naf: v[c.naf], creation: iso(v[c.creation]),
+          lat: +v[c.lat], lon: +v[c.lon], adresse: v[c.adresse], cp: v[c.cp], commune: v[c.commune], insee: v[c.insee], nature: v[c.nature],
+          tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"), sg });
+      }
+      self.postMessage({ id, points });
+    } catch (er) { self.postMessage({ id, erreur: String(er && er.message || er) }); }
+  };
+}
 function latTuile(y, n) { const t = Math.PI - 2 * Math.PI * y / n; return 180 / Math.PI * Math.atan(.5 * (Math.exp(t) - Math.exp(-t))); }
 function isoCompact(c) { return c && c.length === 8 ? c.slice(0, 4) + "-" + c.slice(4, 6) + "-" + c.slice(6) : ""; }
 function court(n) {
@@ -5781,7 +5885,11 @@ const CoucheCreations = L.Layer.extend({
   bulles(ctx, m, taille, coul) {
     const groupes = [];
     if (creations.mode === "deps") {
-      creations.deps.forEach((d) => { const n = creations.combien(d), nv = creations.filtres.nouvelles ? n : d.nv; if (n) groupes.push({ lat: d.lat, lon: d.lon, n, nv, boite: d.boite }); });
+      creations.deps.forEach((d) => {
+        if (creations.filtres.dep && d.code !== creations.filtres.dep) return;
+        const n = creations.combien(d), nv = creations.filtres.nouvelles ? n : d.nv;
+        if (n) groupes.push({ lat: d.lat, lon: d.lon, n, nv, boite: d.boite });
+      });
     } else {
       const pas = 84, cases = new Map();
       creations.feuillesDans(m.getBounds().pad(.2)).forEach((t) => {
@@ -5972,16 +6080,26 @@ function construireCreations(el) {
   const choixSection = h("select", { class: "saisie", "aria-label": "Secteur d'activité", "data-k": "secteur", onchange: (e) => { f.section = e.target.value; changer(); } },
     h("option", { value: "" }, "Tous les secteurs"), Object.keys(SECTIONS).map((k) => h("option", { value: k, selected: f.section === k ? "selected" : null }, SECTIONS[k])));
   el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Secteur d'activité"), choixSection));
+  const choixDep = h("select", { class: "saisie", "aria-label": "Département", "data-k": "departement", onchange: (e) => {
+    f.dep = e.target.value; changer();
+    const d = f.dep && c.deps.find((y) => y.code === f.dep);
+    if (d) carte.map.flyToBounds(d.boite, Object.assign({ duration: REDUIT ? 0 : .8 }, carte.marges()));
+  } }, h("option", { value: "" }, "Toute la France"),
+    c.deps.slice().sort((a, b) => a.code.localeCompare(b.code)).map((d) => h("option", { value: d.code, selected: f.dep === d.code ? "selected" : null }, nomDepartement(d.code))));
+  el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Département"), choixDep));
+  el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Créées depuis moins de"),
+    h("div", { class: "puces" }, [[3, "3 mois"], [6, "6 mois"], [12, "1 an"]].map(([m, t]) => puce(t, f.age === m, () => { f.age = f.age === m ? 0 : m; changer(); })))));
 
   // Ce que montre la carte, et l'ajout aux prospects.
   const cible = c.cible();
   let texte, liste = [];
   if (!c.actif) texte = "Activez l'affichage pour voir les créations sur la carte.";
   else if (c.mode === "deps") {
-    const n = c.deps.reduce((t, d) => t + c.combien(d), 0);
-    texte = pluriel(n, "entreprise") + " en France avec ces réglages" + (n !== ix.total ? ", " + fmt.format(ix.total) + " en tout" : "") + ". Touchez une bulle pour vous en approcher.";
+    const n = c.deps.reduce((t, d) => t + (f.dep && d.code !== f.dep ? 0 : c.combien(d)), 0);
+    texte = pluriel(n, "entreprise") + (f.dep ? " dans le département " + nomDepartement(f.dep) : " en France") + " avec ces réglages" + (n !== ix.total && !f.dep ? ", " + fmt.format(ix.total) + " en tout" : "")
+      + (f.age || f.section || f.salaries ? " (avant les filtres d'ancienneté, de secteur et de salariés, appliqués de près)" : "") + ". Touchez une bulle pour vous en approcher.";
   }
-  else if (c.mode === "bulles") texte = "Environ " + pluriel(c.estimation, "entreprise") + " dans cette vue" + (f.section || f.salaries ? " (avant le filtre du secteur et des salariés)" : "") + ". Zoomez pour les voir une à une.";
+  else if (c.mode === "bulles") texte = "Environ " + pluriel(c.estimation, "entreprise") + " dans cette vue" + (f.section || f.salaries || f.age || f.dep ? " (avant les filtres appliqués de près)" : "") + ". Zoomez pour les voir une à une.";
   else {
     liste = c.pointsDe(c.feuillesDans(carte.map.getBounds()).map((t) => t.cle)).filter((x) => c.passe(x) && cible.dedans(x));
     const nv = liste.filter((x) => x.nouvelle).length;
@@ -6323,7 +6441,7 @@ function rendreProspects() {
     u.champ = h("input", { class: "saisie", type: "search", placeholder: "Nom, activité, ville, dirigeant, SIREN", "aria-label": "Chercher dans les prospects" });
     u.champ.addEventListener("input", plusTard(() => { etat.filtres.texte = u.champ.value; listeMax = 50; recalculer(); }, 180));
     u.reste = h("div", { style: { display: "grid", gap: "18px" } });
-    ajouter(v, [h("div", { class: "entete-vue" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende, u.indic), u.champ, u.reste]);
+    ajouter(v, [h("div", { class: "entete-vue entete-prospects" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende, u.indic), h("div", { class: "recherche-collee" }, u.champ), u.reste]);
     u.pret = true;
   }
   if (document.activeElement !== u.champ && u.champ.value !== f.texte) u.champ.value = f.texte;
@@ -6349,6 +6467,8 @@ function rendreProspects() {
     r.appendChild(h("div", { class: "alerte bleue" }, icone("telephone"), h("p", null, "Seulement la campagne « " + (c ? c.nom : "supprimée") + " »."),
       h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.campagne = ""; recalculer(); } }, "Retirer")));
   }
+  // Les vues enregistrées : un geste pour revenir à une sélection.
+  r.appendChild(blocVues());
   // La zone.
   r.appendChild(h("div", { class: "zone-pill" }, icone("cible"), h("p", null, texteZone()),
     etat.zone ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer") : null));
@@ -6368,6 +6488,7 @@ function rendreProspects() {
     puce("Avec téléphone", f.coord === "tel", () => { f.coord = f.coord === "tel" ? "" : "tel"; listeMax = 50; recalculer(); }),
     puce("Moins de 6 mois", f.age === 6, () => { f.age = f.age === 6 ? null : 6; listeMax = 50; recalculer(); }),
     puce("Jamais appelés", f.statuts.length === 1 && f.statuts[0] === "", () => { f.statuts = f.statuts.length === 1 && f.statuts[0] === "" ? [] : [""]; listeMax = 50; recalculer(); }),
+    partageActif() && etat.prospects.some((p) => responsableDe(p) === monId()) ? puce("Attribués à moi", f.responsable === "moi", () => { f.responsable = f.responsable === "moi" ? "" : "moi"; listeMax = 50; recalculer(); }) : null,
     h("button", { class: "puce", type: "button", "aria-pressed": String(n > 0), onclick: ouvrirFiltres }, icone("filtre"), n ? "Filtres (" + n + ")" : "Tous les filtres")));
   // Ce qu'on fait de la sélection.
   const avecTel = sel.filter((p) => p.tel).length;
@@ -6375,7 +6496,8 @@ function rendreProspects() {
     estGerant() ? h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("telephone"), "Lancer une campagne")
       : h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => appelerSelection() }, icone("telephone"), "Appeler la sélection"),
     h("button", { class: "btn", type: "button", disabled: sel.length < 2 || null, onclick: () => ouvrirSecteurs() }, icone("groupe"), "Secteurs"),
-    h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter")));
+    h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter"),
+    h("button", { class: "btn seulement-large", type: "button", disabled: !sel.length || null, onclick: () => ouvrirTableau() }, icone("liste"), "Tableau")));
   // La liste.
   if (!sel.length) {
     r.appendChild(h("p", { class: "aide" }, total ? "Aucun prospect ne passe les filtres. Élargissez la zone ou retirez un filtre." : "Importez un export Excel de prospects, ou ajoutez des créations récentes depuis la carte."));
@@ -6384,9 +6506,26 @@ function rendreProspects() {
   const tri = h("select", { class: "saisie", "aria-label": "Trier la liste", style: { width: "auto", minHeight: "34px", padding: "4px 34px 4px 12px", fontSize: "14px" },
     onchange: (e) => { etat.tri = e.target.value; trier(etat.selection); listeMax = 50; rendreProspects(); enregistrerTout(); } },
     TRIS.filter(([k]) => k !== "distance" || (etat.zone && etat.zone.centre)).map(([k, t]) => h("option", { value: k, selected: etat.tri === k ? "selected" : null }, t)));
+  const groupe = h("div", { class: "groupe-liste liste-prospects" }, sel.slice(0, listeMax).map(rangDe));
   r.appendChild(h("div", { class: "bloc" }, h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" } }, h("h3", { class: "titre-section" }, "Dans l'ordre de la liste"), tri),
-    h("div", { class: "groupe-liste" }, sel.slice(0, listeMax).map(rangDe))));
-  if (sel.length > listeMax) r.appendChild(h("button", { class: "btn", type: "button", onclick: () => { listeMax += 100; rendreProspects(); } }, "Afficher " + fmt.format(Math.min(100, sel.length - listeMax)) + " de plus"));
+    groupe));
+  if (sel.length > listeMax) {
+    // La suite arrive toute seule en défilant ; le bouton reste pour le clavier.
+    const plus = h("button", { class: "btn", type: "button", onclick: () => { listeMax += 200; rendreProspects(); } }, "Afficher " + fmt.format(Math.min(200, sel.length - listeMax)) + " de plus");
+    r.appendChild(plus);
+    if ("IntersectionObserver" in window) {
+      const obs = new IntersectionObserver((e) => {
+        if (!e[0].isIntersecting || prospectsUi.listeVue !== groupe) return;
+        const de = listeMax;
+        listeMax = Math.min(sel.length, listeMax + 200);
+        sel.slice(de, listeMax).forEach((p) => groupe.appendChild(rangDe(p)));
+        if (listeMax >= sel.length) { obs.disconnect(); plus.remove(); }
+        else plus.textContent = fr("Afficher " + fmt.format(Math.min(200, sel.length - listeMax)) + " de plus");
+      }, { root: $("#v-prospects"), rootMargin: "800px" });
+      obs.observe(plus);
+    }
+  }
+  prospectsUi.listeVue = groupe;
 }
 function rangDe(p) {
   const e = etatDe(p), d = distanceCentre(p);
@@ -6397,7 +6536,8 @@ function rangDe(p) {
     h("i", { style: { background: carte.couleurDe(p) } }),
     h("div", null, h("strong", null, nomAffiche(p)), h("span", { class: "sous" }, sous),
       p.tel ? h("div", { class: "liens" }, h("a", { href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, icone("telephone"), p.tel)) : null),
-    h("div", { class: "droite" }, verrouDe(p.id) ? h("span", { class: "pastille en-appel", title: verrouDe(p.id).nom + " l'appelle en ce moment" }, icone("verrou"), verrouDe(p.id).nom) : e.statut ? pastilleStatut(e.statut) : null, barresPriorite(p)));
+    h("div", { class: "droite" }, verrouDe(p.id) ? h("span", { class: "pastille en-appel", title: verrouDe(p.id).nom + " l'appelle en ce moment" }, icone("verrou"), verrouDe(p.id).nom) : e.statut ? pastilleStatut(e.statut) : null,
+      e.responsable && partageActif() ? h("span", { class: "avatar avatar-mini", title: "Attribué à " + nomResponsable(e.responsable) }, initiale(nomResponsable(e.responsable))) : null, barresPriorite(p)));
 }
 function texteZone() {
   const z = etat.zone;
@@ -6525,6 +6665,7 @@ function construireFiche(el, p) {
       h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "" }) }, icone("calendrier"), "Prendre un RDV")),
     h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Statut"), statuts,
       e.statut === "rappeler" ? h("div", { class: "champ" }, h("span", null, "À rappeler le"), h("div", { class: "rappel-quand" }, rappel, rappelHeure)) : null),
+    blocAttribution(p),
     h("label", { class: "champ" }, h("span", null, "Note"), notes),
     blocReponses(e),
     rdvs.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Rendez-vous"), h("div", { class: "groupe-liste" }, rdvs.map((r) => {
@@ -6689,6 +6830,21 @@ const DEPARTEMENTS = { "01": "Ain", "02": "Aisne", "03": "Allier", "04": "Alpes-
   "971": "Guadeloupe", "972": "Martinique", "973": "Guyane", "974": "La Réunion", "976": "Mayotte" };
 function nomDepartement(code) { return DEPARTEMENTS[code] ? DEPARTEMENTS[code] + " (" + code + ")" : code; }
 
+/* ---------- Les conseils qu'on peut fermer ---------- */
+// Un conseil fermé ne revient pas sur cet appareil.
+let aidesFermees = new Set();
+stock.lire("aides-fermees").then((l) => { if (Array.isArray(l)) aidesFermees = new Set(l); }).catch(() => {});
+function aideFermable(cle, el) {
+  if (aidesFermees.has(cle)) return null;
+  el.classList.add("aide-fermable");
+  el.appendChild(h("button", { class: "btn btn-rond btn-texte fermer-aide", type: "button", "aria-label": "Ne plus afficher ce conseil", onclick: () => {
+    aidesFermees.add(cle);
+    stock.ecrire("aides-fermees", Array.from(aidesFermees));
+    anim.sortie(el, { y: -4 }).then(() => el.remove());
+  } }, icone("croix")));
+  return el;
+}
+
 /* ---------- L'attribution d'un prospect à un membre ---------- */
 function responsableDe(p) { return etatDe(p).responsable || ""; }
 function nomResponsable(id) { if (!id) return ""; const m = membreDe(id); return m ? m.nom : "Ancien membre"; }
@@ -6697,6 +6853,17 @@ function attribuables() {
   if (!partageActif() || !estGerant()) return [];
   return partage.membres.filter((m) => m.id === monId() || monNiveau() === "bu" || gereMembre(m))
     .sort((a, b) => String(a.nom).localeCompare(String(b.nom), "fr"));
+}
+// Dans la fiche : à qui le prospect est attribué ; l'encadrement le change d'un geste.
+function blocAttribution(p) {
+  if (!partageActif()) return null;
+  const r = responsableDe(p), qui = attribuables();
+  if (!qui.length) return r ? h("p", { class: "aide" }, "Attribué à " + nomResponsable(r) + (r === monId() ? " (vous)" : "") + ".") : null;
+  const sel = h("select", { class: "saisie", "aria-label": "Attribué à", "data-k": "attribution", onchange: () => attribuer([p], sel.value) },
+    h("option", { value: "", selected: !r || null }, "Personne"),
+    qui.map((m) => h("option", { value: m.id, selected: m.id === r || null }, m.nom + (m.id === monId() ? " (vous)" : ""))),
+    r && !qui.some((m) => m.id === r) ? h("option", { value: r, selected: true }, nomResponsable(r)) : null);
+  return h("label", { class: "champ" }, h("span", null, "Attribué à"), sel);
 }
 function attribuer(liste, uid) {
   liste.forEach((p) => { if (responsableDe(p) !== (uid || "")) changerEtat(p, { responsable: uid || "" }); });
@@ -6754,7 +6921,7 @@ function fermerTableau() {
   document.removeEventListener("keydown", clavierTableau, true);
   anim.sortie(ecran, { y: 8 }).then(() => { ecran.hidden = true; vider(ecran); });
 }
-function clavierTableau(e) { if (e.key === "Escape" && $("#dialogue").hidden && $("#menu").hidden) { e.preventDefault(); fermerTableau(); } }
+function clavierTableau(e) { if (e.key === "Escape" && !dialogueEstOuvert() && $("#menu").hidden && $("#palette").hidden) { e.preventDefault(); fermerTableau(); } }
 function dessinerTableau(ouverture) {
   const ecran = $("#tableau");
   if (ecran.hidden) return;
@@ -6839,6 +7006,8 @@ function dessinerTableau(ouverture) {
   }
   if (!ouverture) corps.scrollTop = haut;
 }
+// Le tableau suit les changements : un statut, une attribution, un appel d'un collègue.
+quandChange(() => { const t = $("#tableau"); if (t && !t.hidden) dessinerTableau(); });
 // Ajouter des prospects à une campagne : ceux qui n'y sont pas, répartis entre ses appelants.
 function ajouterACampagne(c, liste) {
   if (!gereEquipe(c.equipe || null)) { toast("Cette campagne est gérée par l'encadrement de son équipe.", "erreur"); return; }
@@ -6983,11 +7152,20 @@ function interpreterRecherche(texte) {
   q = q.replace(/-/g, " ");
   for (const [c, n] of noms) if (q.includes(n)) { q = q.replace(n, " "); f.departements = [c]; morceaux.push(DEPARTEMENTS[c]); break; }
   if (!f.departements) prendre(/\b(?:departement|dans le|le|du)\s+(\d{2}|2a|2b|97[1-6])\b|\((\d{2}|2a|2b)\)/, (m) => { const c = (m[1] || m[2]).toUpperCase(); if (DEPARTEMENTS[c]) { f.departements = [c]; morceaux.push(DEPARTEMENTS[c]); } });
-  // Une commune des prospects : la plus longue trouvée dans la phrase.
+  // Une commune des prospects : son nom entier, ou son premier mot quand il est assez parlant (« Cherbourg » pour
+  // Cherbourg-en-Cotentin) ; la plus longue trouvée dans la phrase l'emporte.
   const communes = new Map();
-  etat.prospects.forEach((p) => { if (p.ville) { const n = " " + normaliser(p.ville).replace(/-/g, " ") + " "; if (!communes.has(n)) communes.set(n, { nom: p.ville, cles: new Set() }); communes.get(n).cles.add(p.cleCommune); } });
+  etat.prospects.forEach((p) => {
+    if (!p.ville) return;
+    const entier = normaliser(p.ville).replace(/-/g, " "), premier = entier.split(" ")[0];
+    [entier].concat(premier.length >= 5 && premier !== entier && !/^(saint|sainte|le|la|les)$/.test(premier) ? [premier] : []).forEach((n) => {
+      const k = " " + n + " ";
+      if (!communes.has(k)) communes.set(k, { nom: p.ville, cles: new Set() });
+      communes.get(k).cles.add(p.cleCommune);
+    });
+  });
   const trouvee = Array.from(communes.keys()).filter((n) => n.trim().length >= 3 && q.includes(n)).sort((a, b) => b.length - a.length)[0];
-  if (trouvee) { q = q.replace(trouvee, " "); f.communes = Array.from(communes.get(trouvee).cles); f.communeNom = communes.get(trouvee).nom; morceaux.push(communes.get(trouvee).nom); }
+  if (trouvee) { q = q.replace(trouvee, " "); f.communes = Array.from(communes.get(trouvee).cles); morceaux.push(communes.get(trouvee).nom); }
   // Le reste : un secteur connu, sinon des mots cherchés dans le nom et l'activité (au singulier).
   const reste = q.split(" ").filter((m) => m && !MOTS_VIDES.has(m) && m.length >= 3);
   const mots = [];
@@ -7048,8 +7226,11 @@ function rendrePhoning() {
   if (choixPerimetre) v.appendChild(choixPerimetre);
   const direct_ = blocDirect();
   if (direct_) v.appendChild(direct_);
-  else v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
-    h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirEspace() }, "Partager")));
+  else {
+    const conseil = aideFermable("phoning-equipe", h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
+      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirEspace() }, "Partager")));
+    if (conseil) v.appendChild(conseil);
+  }
   // Les rappels du jour, toutes campagnes confondues.
   const dus = [];
   etat.campagnes.filter((c) => !c.archivee).forEach((c) => fileAppels(c).forEach((p) => { const e = etatDe(p); if (e.statut === "rappeler" && !dus.some((x) => x.p === p)) dus.push({ p, c }); }));
@@ -9845,7 +10026,7 @@ function ouvrirPalette() {
   const pal = $("#palette"), v = $("#voile");
   if (!appPrete || !pal.hidden) return;
   vider(pal);
-  const champ = h("input", { type: "search", placeholder: "Un prospect, une commune, une action", "aria-label": "Recherche rapide" });
+  const champ = h("input", { type: "search", placeholder: "Un prospect, une action, ou « boulangeries Caen moins de 6 mois »", "aria-label": "Recherche rapide" });
   const ul = h("ul", { role: "listbox" });
   let choix = [], i = 0;
   const actions = [
@@ -9858,12 +10039,18 @@ function ouvrirPalette() {
     ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
-  const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { v.hidden = true; }); };
+  const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { if (!dialogueEstOuvert()) v.hidden = true; }); };
   const remplir = () => {
     const q = normaliser(champ.value), mots = q.split(" ").filter(Boolean);
     choix = [];
     actions.filter((a) => !q || normaliser(a[0]).includes(q)).slice(0, q ? 4 : 8).forEach((a) => choix.push({ t: a[0], s: "Action", ic: a[1], fn: a[2] }));
     if (q) {
+      // Une phrase comprise devient des filtres : on la propose en premier, avec le nombre de prospects qu'elle donne.
+      const r = mots.length >= 2 ? interpreterRecherche(champ.value) : null;
+      if (r && r.compris && (r.morceaux.length >= 2 || r.creations)) {
+        const n = r.creations ? null : compterAvec(filtresDeRecherche(r));
+        choix.unshift({ t: (r.creations ? "Créations récentes : " : "Filtrer : ") + r.morceaux.join(", "), s: n === null ? "Sur la carte" : pluriel(n, "prospect"), ic: "filtre", fn: () => appliquerRecherche(r) });
+      }
       etat.prospects.filter((p) => mots.every((m) => p.cherche.includes(m))).slice(0, 6).forEach((p) => choix.push({ t: nomAffiche(p), s: [p.activite, p.ville].filter(Boolean).join(", "), ic: "fiche", fn: () => { montrerOnglet("prospects"); ouvrirFiche(p); carte.allerA(p); } }));
       const communes = {};
       etat.prospects.forEach((p) => { if (p.ville && normaliser(p.ville).includes(q)) { const k = p.cleCommune; communes[k] = communes[k] || { nom: p.ville, cp: p.cp, n: 0 }; communes[k].n++; } });
@@ -10040,6 +10227,7 @@ async function demarrer() {
     if (e.key === "Escape" && carte.outil) carte.choisirOutil("");
   });
   const deja = await chargerTout();
+  await chargerVues();
   const couche = (await stock.lire("creations")) || {};
   if (deja) {
     ouvrirApp(false);

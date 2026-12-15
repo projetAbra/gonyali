@@ -4,7 +4,7 @@ Pensé et conçu par **Serhat ERKUL**.
 
 Gonyali organise la prospection d'une équipe commerciale à partir de n'importe quel export Excel ou CSV d'entreprises, partout en France :
 
-- **Prospects** : chaque entreprise sur une carte, une priorité calculée (récence, enseigne, salariés, local ouvert, téléphone connu), des zones au rayon, au temps de route ou au lasso, des filtres, des secteurs équilibrés. Un numéro ou un mail introuvable se cherche en un geste (Google, Pages Jaunes, Google Maps, le dirigeant) et se colle dans la fiche : seul le numéro est gardé.
+- **Prospects** : chaque entreprise sur une carte, une priorité calculée (récence, enseigne, salariés, local ouvert, téléphone connu), des zones au rayon, au temps de route ou au lasso, des filtres, des secteurs équilibrés. Un numéro ou un mail introuvable se cherche en un geste (Google, Pages Jaunes, Google Maps, le dirigeant) et se colle dans la fiche : seul le numéro est gardé. Sur grand écran, un tableau trie, coche et traite les prospects par lots (attribuer, ajouter à une campagne, changer le statut, exporter). La recherche comprend une phrase (« boulangeries Caen moins de 6 mois avec téléphone ») ; une sélection s'enregistre comme vue, pour soi ou pour son équipe ; un prospect s'attribue à quelqu'un.
 - **Phoning** : des campagnes tirées de la sélection, réparties entre les appelants (par zone, à part égale ou en file partagée), un script d'appel personnalisé et des questions de qualification, le mode appel un prospect à la fois, les rappels à la date et à l'heure prévues, l'annulation d'une issue notée par erreur, l'objectif d'appels du jour, les heures où l'on joint le mieux.
 - **Agenda** : les rendez-vous à venir de chaque commercial, au jour ou à la semaine, la route de la journée et ses temps de trajet, les créneaux libres, les prospects à voir en passant, une tournée de prospection pour un jour vide, Google Maps, Waze ou Plans pour y aller. Les rendez-vous pris au phoning se copient pour le CRM ; l'agenda Outlook de chaque commercial (fichier .ics ou lien publié) arrive dans Gonyali et reconnaît ceux déjà saisis. La veille, la confirmation au client part par SMS ou par mail ; après le rendez-vous, son résultat (vendu, devis, à relancer) et les relances.
 - **Pilotage** : appels, joints, rendez-vous pris et faits, ventes et chiffre, le classement des appelants, les résultats des commerciaux, sur la journée, 7 ou 30 jours, et l'export Excel pour le point d'équipe.
@@ -72,6 +72,7 @@ node tests/fabriquer_exports.mjs /tmp/gonyali-essais
 python3 tests/parcours.py /tmp/gonyali-captures
 python3 tests/equipe.py
 python3 tests/organisation.py
+python3 tests/prospects_plus.py
 python3 tests/serveur.py
 python3 tests/complements.py
 TZ=Europe/Paris node tests/agenda.mjs
@@ -79,7 +80,7 @@ python3 tests/creations_chaine.py
 python3 tests/creations_carte.py
 ```
 
-Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct, postes et organisation) ; `organisation.py` fait travailler la direction BU, un directeur régional, un manager et un IC arrivé par le lien de son équipe ; `serveur.py` charge `serveur/schema.sql` dans un PostgreSQL jetable et vérifie les droits de chaque niveau ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
+Les parcours tournent dans Chromium sur ordinateur et sur téléphone, avec les services de l'IGN simulés. `equipe.py` fait travailler deux appareils sur un même espace, avec un faux serveur qui reproduit la base (comptes, fusion champ par champ, tirage dans l'ordre, signal en direct, postes et organisation) ; `organisation.py` fait travailler la direction BU, un directeur régional, un manager et un IC arrivé par le lien de son équipe ; `prospects_plus.py` vérifie la recherche en phrase, les vues enregistrées, le tableau et le défilement de la liste ; `serveur.py` charge `serveur/schema.sql` dans un PostgreSQL jetable et vérifie les droits de chaque niveau ; `complements.py` vérifie l'application installable, la sauvegarde et sa restauration, et la reprise d'une extraction ; `agenda.mjs` vérifie la lecture des agendas Outlook (séries anciennes, occurrences déplacées, exclusions) ; `creations_chaine.py` fait tourner la chaîne des créations sur des fichiers fictifs au schéma de l'Insee (trois éditions), et `creations_carte.py` en affiche le résultat dans la carte, sur ordinateur et sur téléphone.
 
 ## Services et licences
 

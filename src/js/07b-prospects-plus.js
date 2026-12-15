@@ -16,6 +16,21 @@ const DEPARTEMENTS = { "01": "Ain", "02": "Aisne", "03": "Allier", "04": "Alpes-
   "971": "Guadeloupe", "972": "Martinique", "973": "Guyane", "974": "La Réunion", "976": "Mayotte" };
 function nomDepartement(code) { return DEPARTEMENTS[code] ? DEPARTEMENTS[code] + " (" + code + ")" : code; }
 
+/* ---------- Les conseils qu'on peut fermer ---------- */
+// Un conseil fermé ne revient pas sur cet appareil.
+let aidesFermees = new Set();
+stock.lire("aides-fermees").then((l) => { if (Array.isArray(l)) aidesFermees = new Set(l); }).catch(() => {});
+function aideFermable(cle, el) {
+  if (aidesFermees.has(cle)) return null;
+  el.classList.add("aide-fermable");
+  el.appendChild(h("button", { class: "btn btn-rond btn-texte fermer-aide", type: "button", "aria-label": "Ne plus afficher ce conseil", onclick: () => {
+    aidesFermees.add(cle);
+    stock.ecrire("aides-fermees", Array.from(aidesFermees));
+    anim.sortie(el, { y: -4 }).then(() => el.remove());
+  } }, icone("croix")));
+  return el;
+}
+
 /* ---------- L'attribution d'un prospect à un membre ---------- */
 function responsableDe(p) { return etatDe(p).responsable || ""; }
 function nomResponsable(id) { if (!id) return ""; const m = membreDe(id); return m ? m.nom : "Ancien membre"; }
@@ -24,6 +39,17 @@ function attribuables() {
   if (!partageActif() || !estGerant()) return [];
   return partage.membres.filter((m) => m.id === monId() || monNiveau() === "bu" || gereMembre(m))
     .sort((a, b) => String(a.nom).localeCompare(String(b.nom), "fr"));
+}
+// Dans la fiche : à qui le prospect est attribué ; l'encadrement le change d'un geste.
+function blocAttribution(p) {
+  if (!partageActif()) return null;
+  const r = responsableDe(p), qui = attribuables();
+  if (!qui.length) return r ? h("p", { class: "aide" }, "Attribué à " + nomResponsable(r) + (r === monId() ? " (vous)" : "") + ".") : null;
+  const sel = h("select", { class: "saisie", "aria-label": "Attribué à", "data-k": "attribution", onchange: () => attribuer([p], sel.value) },
+    h("option", { value: "", selected: !r || null }, "Personne"),
+    qui.map((m) => h("option", { value: m.id, selected: m.id === r || null }, m.nom + (m.id === monId() ? " (vous)" : ""))),
+    r && !qui.some((m) => m.id === r) ? h("option", { value: r, selected: true }, nomResponsable(r)) : null);
+  return h("label", { class: "champ" }, h("span", null, "Attribué à"), sel);
 }
 function attribuer(liste, uid) {
   liste.forEach((p) => { if (responsableDe(p) !== (uid || "")) changerEtat(p, { responsable: uid || "" }); });
@@ -81,7 +107,7 @@ function fermerTableau() {
   document.removeEventListener("keydown", clavierTableau, true);
   anim.sortie(ecran, { y: 8 }).then(() => { ecran.hidden = true; vider(ecran); });
 }
-function clavierTableau(e) { if (e.key === "Escape" && $("#dialogue").hidden && $("#menu").hidden) { e.preventDefault(); fermerTableau(); } }
+function clavierTableau(e) { if (e.key === "Escape" && !dialogueEstOuvert() && $("#menu").hidden && $("#palette").hidden) { e.preventDefault(); fermerTableau(); } }
 function dessinerTableau(ouverture) {
   const ecran = $("#tableau");
   if (ecran.hidden) return;
@@ -166,6 +192,8 @@ function dessinerTableau(ouverture) {
   }
   if (!ouverture) corps.scrollTop = haut;
 }
+// Le tableau suit les changements : un statut, une attribution, un appel d'un collègue.
+quandChange(() => { const t = $("#tableau"); if (t && !t.hidden) dessinerTableau(); });
 // Ajouter des prospects à une campagne : ceux qui n'y sont pas, répartis entre ses appelants.
 function ajouterACampagne(c, liste) {
   if (!gereEquipe(c.equipe || null)) { toast("Cette campagne est gérée par l'encadrement de son équipe.", "erreur"); return; }
@@ -310,11 +338,20 @@ function interpreterRecherche(texte) {
   q = q.replace(/-/g, " ");
   for (const [c, n] of noms) if (q.includes(n)) { q = q.replace(n, " "); f.departements = [c]; morceaux.push(DEPARTEMENTS[c]); break; }
   if (!f.departements) prendre(/\b(?:departement|dans le|le|du)\s+(\d{2}|2a|2b|97[1-6])\b|\((\d{2}|2a|2b)\)/, (m) => { const c = (m[1] || m[2]).toUpperCase(); if (DEPARTEMENTS[c]) { f.departements = [c]; morceaux.push(DEPARTEMENTS[c]); } });
-  // Une commune des prospects : la plus longue trouvée dans la phrase.
+  // Une commune des prospects : son nom entier, ou son premier mot quand il est assez parlant (« Cherbourg » pour
+  // Cherbourg-en-Cotentin) ; la plus longue trouvée dans la phrase l'emporte.
   const communes = new Map();
-  etat.prospects.forEach((p) => { if (p.ville) { const n = " " + normaliser(p.ville).replace(/-/g, " ") + " "; if (!communes.has(n)) communes.set(n, { nom: p.ville, cles: new Set() }); communes.get(n).cles.add(p.cleCommune); } });
+  etat.prospects.forEach((p) => {
+    if (!p.ville) return;
+    const entier = normaliser(p.ville).replace(/-/g, " "), premier = entier.split(" ")[0];
+    [entier].concat(premier.length >= 5 && premier !== entier && !/^(saint|sainte|le|la|les)$/.test(premier) ? [premier] : []).forEach((n) => {
+      const k = " " + n + " ";
+      if (!communes.has(k)) communes.set(k, { nom: p.ville, cles: new Set() });
+      communes.get(k).cles.add(p.cleCommune);
+    });
+  });
   const trouvee = Array.from(communes.keys()).filter((n) => n.trim().length >= 3 && q.includes(n)).sort((a, b) => b.length - a.length)[0];
-  if (trouvee) { q = q.replace(trouvee, " "); f.communes = Array.from(communes.get(trouvee).cles); f.communeNom = communes.get(trouvee).nom; morceaux.push(communes.get(trouvee).nom); }
+  if (trouvee) { q = q.replace(trouvee, " "); f.communes = Array.from(communes.get(trouvee).cles); morceaux.push(communes.get(trouvee).nom); }
   // Le reste : un secteur connu, sinon des mots cherchés dans le nom et l'activité (au singulier).
   const reste = q.split(" ").filter((m) => m && !MOTS_VIDES.has(m) && m.length >= 3);
   const mots = [];

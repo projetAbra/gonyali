@@ -13,8 +13,11 @@ function rendrePhoning() {
   if (choixPerimetre) v.appendChild(choixPerimetre);
   const direct_ = blocDirect();
   if (direct_) v.appendChild(direct_);
-  else v.appendChild(h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
-    h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirEspace() }, "Partager")));
+  else {
+    const conseil = aideFermable("phoning-equipe", h("div", { class: "alerte bleue" }, icone("groupe"), h("p", null, "En équipe, chacun voit les appels des autres en direct : jamais deux fois la même entreprise."),
+      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirEspace() }, "Partager")));
+    if (conseil) v.appendChild(conseil);
+  }
   // Les rappels du jour, toutes campagnes confondues.
   const dus = [];
   etat.campagnes.filter((c) => !c.archivee).forEach((c) => fileAppels(c).forEach((p) => { const e = etatDe(p); if (e.statut === "rappeler" && !dus.some((x) => x.p === p)) dus.push({ p, c }); }));

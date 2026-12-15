@@ -162,6 +162,35 @@ def main():
         assert faux.espaces[esp]["equipes"][next(i for i, q in faux.espaces[esp]["equipes"].items() if q["nom"] == "TMK Brest")]["region"] == reg["Bretagne"]
         print("Directeur régional : équipes de sa région seulement.")
 
+        # 5 bis. Marc attribue un prospect à Inès et partage une vue avec son équipe ; Rodolph, qui gère la région, la voit.
+        if c.locator("#sous-vue").is_visible():
+            c.locator("#sous-vue").get_by_role("button", name="Retour").click()
+        c.locator("#o-prospects").click()
+        c.locator("#v-prospects .rang").first.click()
+        svc.get_by_label("Attribué à").select_option(label="Inès")
+        expect(c.get_by_text(re.compile(r"1 prospect attribué à Inès"))).to_be_visible()
+        eq.envoye(c)
+        for _ in range(40):
+            if any(k[1] == "etat" and x["donnees"].get("responsable") == uid_i for k, x in faux.objets.items()):
+                break
+            c.wait_for_timeout(250)
+        assert any(k[1] == "etat" and x["donnees"].get("responsable") == uid_i for k, x in faux.objets.items()), \
+            ("attribution non partagée", [x["donnees"] for k, x in faux.objets.items() if k[1] == "etat"][:3], faux.refus_encadrement)
+        svc.get_by_role("button", name="Retour").click()
+        c.locator("#v-prospects").get_by_role("button", name="Enregistrer cette vue").click()
+        dlgc.get_by_label("Nom").fill("Vue TMK")
+        dlgc.get_by_label("Pour qui").select_option("e:" + equ["TMK Rennes"])
+        dlgc.get_by_role("button", name="Enregistrer").click()
+        eq.envoye(c)
+        vue = next(x["donnees"] for k, x in faux.objets.items() if k[1] == "vue")
+        assert vue["portee"] == "equipe" and vue["equipe"] == equ["TMK Rennes"] and vue["nom"] == "Vue TMK", vue
+        assert not faux.refus_encadrement, faux.refus_encadrement
+        if b.locator("#sous-vue").is_visible():
+            b.locator("#sous-vue").get_by_role("button", name="Retour").click()
+        b.locator("#o-prospects").click()
+        expect(b.locator("#v-prospects").get_by_role("button", name="Vue TMK")).to_be_visible(timeout=15000)
+        print("Attribution et vue d'équipe partagées.")
+
         # 6. Un IC suit le lien d'invitation de l'agence de Caen : il y entre en arrivant.
         a.locator("#sous-vue").get_by_role("button", name="Retour").click() if a.locator("#sous-vue").is_visible() else None
         a.locator("#b-menu").click()
@@ -192,6 +221,8 @@ def main():
         expect(vpa.locator(".campagne", has_text="Campagne TMK")).to_be_visible()
         a.locator("#o-pilotage").click()
         expect(a.locator("#v-pilotage").get_by_label("Périmètre")).to_be_visible()
+        b.locator("#b-menu").click()
+        b.get_by_role("menuitem", name=re.compile(r"Organisation")).click()
         expect(svb.locator(".carte-equipe", has=svb.page.get_by_role("heading", name="Agence Caen", exact=True))).to_contain_text("David", timeout=15000)
         expect(svb.get_by_label("Poste de David")).to_have_count(0)
         print("Direction BU : tout l'espace, par région ou par équipe.")

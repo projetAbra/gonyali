@@ -232,7 +232,9 @@ function toast(texte, ton, action) {
 
 // Un dialogue construit dans la page. Renvoie la valeur du bouton choisi, ou null.
 // Un bouton peut porter « verifier » : s'il renvoie un message, le dialogue reste ouvert et l'affiche.
-let dialogueOuvert = 0;
+let dialogueOuvert = 0, dialoguesActifs = 0;
+// Un dialogue est-il ouvert en ce moment (sans attendre la fin de son animation de sortie) ?
+function dialogueEstOuvert() { return dialoguesActifs > 0; }
 function dialogue(titre, corps, boutons) {
   return new Promise((resoudre) => {
     const d = $("#dialogue"), v = $("#voile");
@@ -241,11 +243,15 @@ function dialogue(titre, corps, boutons) {
     let ferme = false, occupe = false;
     vider(d);
     const erreur = h("p", { class: "alerte rouge", role: "alert", hidden: true });
+    dialoguesActifs++;
     function fermer(val) {
       if (ferme) return;
       ferme = true;
+      dialoguesActifs = Math.max(0, dialoguesActifs - 1);
       document.removeEventListener("keydown", clavier, true);
-      Promise.all([anim.sortie(d, { echelle: .97 }), anim.sortie(v)]).then(() => { if (numero === dialogueOuvert) { d.hidden = true; v.hidden = true; } });
+      // Le dialogue et le voile se cachent chacun à la fin de leur sortie ; le voile reste si la palette s'en sert déjà.
+      anim.sortie(d, { echelle: .97 }).then(() => { if (numero === dialogueOuvert) d.hidden = true; });
+      anim.sortie(v).then(() => { if (numero === dialogueOuvert && $("#palette").hidden) v.hidden = true; });
       if (avant && avant.focus && document.body.contains(avant)) try { avant.focus(); } catch (e) { /* rien */ }
       resoudre(val);
     }

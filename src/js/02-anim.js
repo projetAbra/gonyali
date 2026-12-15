@@ -28,14 +28,14 @@ const anim = {
     G.killTweensOf(el);
     const de = { opacity: 0 };
     if (!REDUIT) { if (o.y) de.y = o.y; if (o.x) de.x = o.x; if (o.echelle) de.scale = o.echelle; }
-    return new Promise((ok) => G.fromTo(el, de, { opacity: 1, x: 0, y: 0, scale: 1, duration: REDUIT ? .12 : (o.duree || D.base), ease: EASE_OUT, clearProps: "transform,opacity", onComplete: ok }));
+    return new Promise((ok) => G.fromTo(el, de, { opacity: 1, x: 0, y: 0, scale: 1, duration: REDUIT ? .12 : (o.duree || D.base), ease: EASE_OUT, clearProps: "transform,opacity", onComplete: ok, onInterrupt: ok }));
   },
   sortie(el, o) {
     o = o || {};
     if (!el || !G) return Promise.resolve();
     const vers = { opacity: 0, duration: REDUIT ? .1 : (o.duree || .18), ease: EASE_EXIT };
     if (!REDUIT) { if (o.y) vers.y = o.y; if (o.x) vers.x = o.x; if (o.echelle) vers.scale = o.echelle; }
-    return new Promise((ok) => G.to(el, Object.assign(vers, { onComplete: () => { G.set(el, { clearProps: "transform,opacity" }); ok(); } })));
+    return new Promise((ok) => G.to(el, Object.assign(vers, { onComplete: () => { G.set(el, { clearProps: "transform,opacity" }); ok(); }, onInterrupt: ok })));
   },
   // Le pouce du sélecteur glisse sous le segment choisi (segmented-thumb : 8 images, sortie douce).
   pouce(pouce, bouton, instantane) {

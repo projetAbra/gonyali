@@ -610,7 +610,7 @@ def commencent(tries, debut):
 
 def candidats_sites(lignes, coord, dossier):
     """Qui lire : d'abord les sites déjà connus sans numéro, puis les noms de domaine en .fr qui portent le nom de l'entreprise
-    ou commencent par lui, et enfin son nom en .com."""
+    ou commencent par lui. (Le .com, essayé sur 17 700 entreprises, n'a rendu que 0,16 % de numéros.)"""
     f = os.path.join(dossier, "domaines-fr.txt.gz")
     connus = set()
     if os.path.exists(f):
@@ -627,16 +627,14 @@ def candidats_sites(lignes, coord, dossier):
             listes.setdefault(siren, (i, []))[1].insert(0, (c["site"], True))
         if x["ecarte"]:
             continue
-        exacts, proches, coms = [], [], []
+        exacts, proches = [], []
         for n in (x["enseigne"], x["nom"]):
             for s in slugs(n) if n else []:
                 if s + ".fr" in connus:
                     exacts.append(s + ".fr")
                 if len(s) >= 9:
                     proches += commencent(tries, s)
-                if len(s) >= 7 and mots_forts(mots_nom(n)):
-                    coms.append(s + ".com")
-        for d in dict.fromkeys(exacts + proches + coms[:2]):
+        for d in dict.fromkeys(exacts + proches):
             l = listes.setdefault(siren, (i, []))[1]
             if all(y[0] != d for y in l):
                 l.append((d, False))
@@ -647,7 +645,7 @@ def candidats_sites(lignes, coord, dossier):
         l = [y for y in l if y[1] or porteurs[y[0]] <= 5][:4]
         if l:
             sortie.append((siren, l))
-    sortie.sort(key=lambda y: 0 if y[1][0][1] else 1 if y[1][0][0].endswith(".fr") else 2)
+    sortie.sort(key=lambda y: not y[1][0][1])
     return sortie
 
 
@@ -668,8 +666,12 @@ async def visiter(session, siren, domaines, causes):
                 return b.decode(r.charset or "utf-8", "replace"), str(r.url)
         except Exception:  # noqa: BLE001
             return "", u
-    for d, connu in domaines:
-        base = "https://" + d + "/"
+    # Un certificat posé sur « www » seulement, ou pas de https : une seconde adresse pour le même domaine.
+    adresses = [(d, connu, u % d) for d, connu in domaines for u in ("https://%s/", "http://www.%s/")]
+    clos = set()
+    for d, connu, base in adresses:
+        if d in clos:
+            continue
         regles = RobotFileParser()
         try:
             async with session.get(base + "robots.txt") as r:
@@ -679,7 +681,10 @@ async def visiter(session, siren, domaines, causes):
             absent = isinstance(o, socket.gaierror) and o.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", -5))
             causes["absent" if absent else type(e).__name__ + (" " + str(o)[:50] if isinstance(o, socket.gaierror) else "")] += 1
             muet = muet or isinstance(o, socket.gaierror) and not absent
+            if absent and base.startswith("https"):
+                clos.add(d)
             continue   # rien ne répond à cette adresse
+        clos.add(d)
         regles.parse([] if "<html" in t.lower() else t.splitlines())
         if not regles.can_fetch(AGENT, base):
             continue

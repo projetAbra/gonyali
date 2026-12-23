@@ -18,6 +18,7 @@ Une entreprise qui demande à ne plus figurer : son SIREN dans retraits.txt, une
 import argparse
 import asyncio
 import bisect
+import concurrent.futures
 import csv
 import datetime as dt
 import glob
@@ -650,8 +651,11 @@ def candidats_sites(lignes, coord, dossier):
     return sortie
 
 
-async def visiter(session, siren, domaines):
-    """Le premier domaine qui convient : {domaine, tel, mail, sur (le SIREN y est écrit)}, ou rien."""
+async def visiter(session, siren, domaines, causes):
+    """Le premier domaine qui convient : {domaine, tel, mail, sur (le SIREN y est écrit)}, ou rien. « Muet » si un serveur de noms
+    n'a pas répondu : on ne sait pas, on réessaiera."""
+    import socket
+    muet = False
     from urllib.parse import urljoin, urlsplit
     from urllib.robotparser import RobotFileParser
 
@@ -670,14 +674,20 @@ async def visiter(session, siren, domaines):
         try:
             async with session.get(base + "robots.txt") as r:
                 t = (await r.content.read(60000)).decode("utf-8", "replace") if r.status == 200 else ""
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            o = getattr(e, "os_error", None)
+            absent = isinstance(o, socket.gaierror) and o.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", -5))
+            causes["absent" if absent else type(e).__name__ + (" " + str(o)[:50] if isinstance(o, socket.gaierror) else "")] += 1
+            muet = muet or isinstance(o, socket.gaierror) and not absent
             continue   # rien ne répond à cette adresse
         regles.parse([] if "<html" in t.lower() else t.splitlines())
         if not regles.can_fetch(AGENT, base):
             continue
         h, u = await page(base)
         if not h:
+            causes["sans page"] += 1
             continue
+        causes["page"] += 1
         hote = urlsplit(u).netloc
         if SITES_ANNUAIRES.search(hote):
             continue
@@ -706,40 +716,41 @@ async def visiter(session, siren, domaines):
             c = Counter(nums)
             meilleur = max(c, key=lambda k: (c[k], -nums.index(k))) if c else ""
             return {"d": d, "t": meilleur, "m": next((m for m in mels if m), ""), "s": 1 if sur else 0}
-    return None
+    return {"muet": 1} if muet else None
 
 
 def lire_lot(a_faire, fin, aujourdhui, simultanes):
     """Une part des sites, dans son propre processus."""
     import aiohttp
-    memoire = {}
+    memoire, causes = {}, Counter()
 
     async def tout():
         file = iter(a_faire)
-        try:
-            resolveur = aiohttp.AsyncResolver(timeout=3, tries=2)
-        except Exception:  # noqa: BLE001
-            resolveur = None
+        # La résolution des noms du système, avec assez de fils pour ne pas faire la queue.
+        asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(simultanes))
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12, connect=6), headers={"User-Agent": AGENT, "Accept-Language": "fr"},
                                          max_field_size=32000, connector=aiohttp.TCPConnector(limit=simultanes, limit_per_host=4, ttl_dns_cache=300,
-                                                                                              resolver=resolveur)) as session:
+                                                                                              resolver=aiohttp.ThreadedResolver())) as session:
             async def ouvrier():
                 for siren, l in file:
                     if time.time() > fin:
                         return
                     try:
-                        r = await asyncio.wait_for(visiter(session, siren, l), 60)
+                        r = await asyncio.wait_for(visiter(session, siren, l, causes), 60)
                     except Exception:  # noqa: BLE001
                         r = None
+                    if r and r.get("muet"):
+                        continue
                     memoire[siren] = dict(r or {}, v=aujourdhui)
                     if len(memoire) % 10000 == 0:
                         dire("  ", len(memoire), "lus,", sum(1 for x in memoire.values() if x.get("t")), "numéros")
             await asyncio.gather(*[ouvrier() for _ in range(simultanes)])
     asyncio.run(tout())
+    dire("  causes :", dict(causes.most_common(9)))
     return memoire
 
 
-def lire_sites(candidats, memoire, budget_s, aujourdhui, simultanes=120):
+def lire_sites(candidats, memoire, budget_s, aujourdhui, simultanes=100):
     """Lit les sites dans le temps donné. « memoire » garde ce qu'on sait déjà d'un passage à l'autre ; un échec se retente après deux mois."""
     import multiprocessing
     perime = (dt.date.fromisoformat(aujourdhui) - dt.timedelta(days=60)).isoformat()

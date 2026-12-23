@@ -312,7 +312,7 @@ function ouvrirRdvFiche(r) {
     const dessinerHaut = () => {
       const com = commercialDe(r.commercial);
       ajouter(vider(tete), [h("h2", null, (r.type === "visite" ? "Visite : " : occupe ? "Occupé : " : "") + titreRdv(r)),
-        h("p", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + (r.duree >= 1440 ? "toute la journée" : heureTexte(minutesDe(r.heure)) + ", " + dureeTexte(r.duree)) + (com ? ", avec " + com.nom : "")),
+        h("p", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + (r.duree >= 1440 ? "toute la journée" : "de " + heureTexte(minutesDe(r.heure)) + " à " + heureTexte(minutesDe(r.heure) + r.duree)) + (com ? ", avec " + com.nom : "")),
         h("p", { class: "aide" }, adresseDe(r)), occupe || r.type === "visite" ? null : h("div", { class: "actions" }, pastilleRdv(r))]);
       ajouter(vider(etapes), occupe ? null : etapesRdv(r));
     };

@@ -120,7 +120,11 @@ function nomLisible(t) {
 // Une adresse, elle aussi telle qu'on l'écrirait : « 5 rue des Essais », pas « 5 RUE DES ESSAIS ».
 const VOIES = /(^|\d\s*(?:bis|ter|quater|[a-d])?,?\s+)(Rue|Avenue|Boulevard|Place|Chemin|Route|Impasse|All[ée]e|Quai|Square|Cours|Passage|Sentier|R[ée]sidence|Lotissement|Zone|Parc|Villa|Hameau|Promenade|Esplanade|Faubourg|Sente|Ruelle)(?=\s)/gi;
 function adresseLisible(t) { t = String(t || ""); const l = nomLisible(t); return l === t ? t : l.replace(VOIES, (m, avant, voie) => avant.replace(/bis|ter|quater/i, (x) => x.toLowerCase()) + voie.toLocaleLowerCase("fr")); }
-function adresseDe(x) { return adresseLisible(x.adresse) || [x.cp, nomLisible(x.ville)].filter(Boolean).join(" "); }
+function adresseDe(x) {
+  const rue = adresseLisible(x.adresse), lieu = [x.cp, nomLisible(x.ville)].filter(Boolean).join(" ");
+  // La commune manque parfois à l'adresse importée : on l'ajoute, sauf si le code postal ou son nom y est déjà.
+  return !rue ? lieu : !x.ville || (x.cp && rue.includes(x.cp)) || normaliser(rue).includes(normaliser(x.ville)) ? rue : rue + ", " + lieu;
+}
 // Le titre d'un rendez-vous, tel qu'on l'écrirait : les exports et la copie pour le CRM gardent le nom du registre.
 function titreRdv(r) { return nomLisible(r.titre) || "Rendez-vous"; }
 function nomAffiche(p) {

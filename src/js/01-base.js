@@ -147,7 +147,7 @@ function heureTexte(minutes) {
 function dureeTexte(minutes) {
   const m = Math.round(minutes);
   if (m < 60) return m + " min";
-  return Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0");
+  return Math.floor(m / 60) + " h" + (m % 60 ? " " + String(m % 60).padStart(2, "0") : "");
 }
 function maintenantMinutes() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
 

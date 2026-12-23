@@ -2651,7 +2651,7 @@ function heureTexte(minutes) {
 function dureeTexte(minutes) {
   const m = Math.round(minutes);
   if (m < 60) return m + " min";
-  return Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0");
+  return Math.floor(m / 60) + " h" + (m % 60 ? " " + String(m % 60).padStart(2, "0") : "");
 }
 function maintenantMinutes() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
 
@@ -4097,7 +4097,11 @@ function nomLisible(t) {
 // Une adresse, elle aussi telle qu'on l'écrirait : « 5 rue des Essais », pas « 5 RUE DES ESSAIS ».
 const VOIES = /(^|\d\s*(?:bis|ter|quater|[a-d])?,?\s+)(Rue|Avenue|Boulevard|Place|Chemin|Route|Impasse|All[ée]e|Quai|Square|Cours|Passage|Sentier|R[ée]sidence|Lotissement|Zone|Parc|Villa|Hameau|Promenade|Esplanade|Faubourg|Sente|Ruelle)(?=\s)/gi;
 function adresseLisible(t) { t = String(t || ""); const l = nomLisible(t); return l === t ? t : l.replace(VOIES, (m, avant, voie) => avant.replace(/bis|ter|quater/i, (x) => x.toLowerCase()) + voie.toLocaleLowerCase("fr")); }
-function adresseDe(x) { return adresseLisible(x.adresse) || [x.cp, nomLisible(x.ville)].filter(Boolean).join(" "); }
+function adresseDe(x) {
+  const rue = adresseLisible(x.adresse), lieu = [x.cp, nomLisible(x.ville)].filter(Boolean).join(" ");
+  // La commune manque parfois à l'adresse importée : on l'ajoute, sauf si le code postal ou son nom y est déjà.
+  return !rue ? lieu : !x.ville || (x.cp && rue.includes(x.cp)) || normaliser(rue).includes(normaliser(x.ville)) ? rue : rue + ", " + lieu;
+}
 // Le titre d'un rendez-vous, tel qu'on l'écrirait : les exports et la copie pour le CRM gardent le nom du registre.
 function titreRdv(r) { return nomLisible(r.titre) || "Rendez-vous"; }
 function nomAffiche(p) {
@@ -11977,7 +11981,7 @@ function ouvrirRdvFiche(r) {
     const dessinerHaut = () => {
       const com = commercialDe(r.commercial);
       ajouter(vider(tete), [h("h2", null, (r.type === "visite" ? "Visite : " : occupe ? "Occupé : " : "") + titreRdv(r)),
-        h("p", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + (r.duree >= 1440 ? "toute la journée" : heureTexte(minutesDe(r.heure)) + ", " + dureeTexte(r.duree)) + (com ? ", avec " + com.nom : "")),
+        h("p", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + (r.duree >= 1440 ? "toute la journée" : "de " + heureTexte(minutesDe(r.heure)) + " à " + heureTexte(minutesDe(r.heure) + r.duree)) + (com ? ", avec " + com.nom : "")),
         h("p", { class: "aide" }, adresseDe(r)), occupe || r.type === "visite" ? null : h("div", { class: "actions" }, pastilleRdv(r))]);
       ajouter(vider(etapes), occupe ? null : etapesRdv(r));
     };

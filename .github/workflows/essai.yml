@@ -1,0 +1,16 @@
+name: Essai coordonnees
+on:
+  push:
+    branches: [essai-coordonnees]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install -q duckdb==2.0.1 requests==2.32.5
+      - run: python -u essai/voir.py

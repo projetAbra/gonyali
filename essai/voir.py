@@ -1,53 +1,40 @@
-import requests, duckdb, io, zipfile, subprocess, os, traceback, json, time
+import requests, duckdb, io, zipfile, traceback, csv, time
 S=requests.Session(); S.headers["User-Agent"]="Gonyali/1.0 (+https://projetabra.github.io/gonyali/)"
 def bloc(f):
-    print("\n=====", f.__name__, flush=True); t=time.time()
+    print("\n=====", f.__name__, flush=True)
     try: f()
-    except Exception as e: traceback.print_exc()
-    print("  %.0f s"%(time.time()-t), flush=True)
-def masque(x): return str(x)[:600]
-@bloc
-def disque(): print(subprocess.run("df -h / /mnt; nproc; free -g",shell=True,capture_output=True,text=True).stdout)
+    except Exception: traceback.print_exc()
+c=duckdb.connect("o.db"); c.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'")
+def m(t):  # numéros masqués dans le journal public
+    t=str(t); return t[:7]+"…"+str(len(t))
 @bloc
 def overture():
-    c=duckdb.connect("o.db"); c.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'")
-    v=S.get("https://stac.overturemaps.org/catalog.json",timeout=60).json().get("latest"); print("version",v)
-    src="s3://overturemaps-us-west-2/release/%s/theme=places/type=place/*"%v
-    for r in c.execute("DESCRIBE SELECT * FROM read_parquet('%s')"%src).fetchall(): print("  ",r[0],r[1][:160])
-    c.execute("""CREATE TABLE p AS SELECT id, names."primary" nom, phones, websites, emails, addresses[1] a, confidence, operating_status st, sources[1].dataset ds,
-      (bbox.xmin+bbox.xmax)/2 lon,(bbox.ymin+bbox.ymax)/2 lat FROM read_parquet('%s')
-      WHERE bbox.xmin BETWEEN -5.3 AND 9.7 AND bbox.ymin BETWEEN 41.2 AND 51.2"""%src)
-    print(c.execute("SELECT a.country, count(*), count(phones), count(websites), count(emails) FROM p GROUP BY 1 ORDER BY 2 DESC LIMIT 6").fetchall())
-    print(c.execute("SELECT ds, st, count(*), count(phones) FROM p WHERE a.country='FR' GROUP BY ALL ORDER BY 3 DESC LIMIT 15").fetchall())
+    c.execute("""CREATE TABLE p AS SELECT id, names."primary" nom, phones, websites, emails, addresses[1] a, confidence conf, operating_status st, sources, sources[1].dataset ds, basic_category cat
+      FROM read_parquet('s3://overturemaps-us-west-2/release/2026-12-16.0/theme=places/type=place/*')
+      WHERE bbox.xmin BETWEEN -5.3 AND 9.7 AND bbox.ymin BETWEEN 41.2 AND 51.2 AND addresses[1].country='FR'""")
+    for ds in ("BrightQuery","meta","Foursquare","Uberall"):
+        print("--",ds)
+        for r in c.execute("SELECT nom, phones[1], a, conf, cat, sources[1].record_id, sources[1].update_time, len(sources), websites[1] FROM p WHERE ds=? AND phones IS NOT NULL AND (st IS NULL OR st='open') USING SAMPLE reservoir(12 ROWS) REPEATABLE (3)",[ds]).fetchall():
+            print("  ",r[0],"|",m(r[1]),"|",r[2]["freeform"],r[2]["postcode"],r[2]["locality"],"|",r[3],r[4],"|",str(r[5])[:60],str(r[6])[:10],r[7],"|",str(r[8])[:60])
+    print(c.execute("SELECT ds, avg(conf), avg((len(phones)>1)::int) FROM p GROUP BY 1").fetchall())
+    print(c.execute("WITH t AS (SELECT phones[1] t, count(DISTINCT nom) n FROM p WHERE phones IS NOT NULL GROUP BY 1) SELECT CASE WHEN n=1 THEN 1 WHEN n<=3 THEN 3 WHEN n<=10 THEN 10 ELSE 99 END b, count(*), sum(n) FROM t GROUP BY 1 ORDER BY 1").fetchall())
+    print(c.execute("SELECT cat,count(*) FROM p GROUP BY 1 ORDER BY 2 DESC LIMIT 130").fetchall())
+    print(c.execute("SELECT left(regexp_replace(phones[1],'[^0-9+]','','g'),4) d, count(*) FROM p WHERE phones IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 15").fetchall())
+def tete(id):
+    j=S.get("https://www.data.gouv.fr/api/1/datasets/%s/"%id,timeout=60).json(); print(j["license"])
+    for r in j["resources"][:6]: print("  ",r["title"][:80],r["format"],r["id"],r["last_modified"][:10])
+    r=S.get(j["resources"][0]["latest"],timeout=300); t=r.content; 
+    print(r.status_code,len(t)); print(t[:1500].decode("utf-8","replace").split("\n")[0])
 @bloc
-def finess():
-    r=S.get("https://www.data.gouv.fr/api/1/datasets/r/2ce43ade-8d2c-4d1d-81da-ca06c82abc68",timeout=300); t=r.content.decode("utf-8","replace").split("\n")
-    print(r.status_code,len(t)); print(t[0][:300]); [print([(i,x) for i,x in enumerate(l.split(";"))][:26]) for l in t[1:3]]
+def diag(): tete("5bc5df57634f417a900a5ed0")
 @bloc
-def sante():
-    r=S.get("https://www.data.gouv.fr/api/1/datasets/r/fffda7e9-0ea2-4c35-bba0-4496f3af935d",stream=True,timeout=120)
-    g=r.iter_lines(); print(next(g).decode("utf-8","replace")); r.close()
-@bloc
-def rge():
-    b="https://data.ademe.fr/data-fair/api/v1/datasets/liste-des-entreprises-rge-2"
-    j=S.get(b,timeout=60).json(); print(j.get("count"),[f["key"] for f in j.get("schema",[])])
-    j=S.get(b+"/lines?size=2&select=siret,telephone,email,site_internet",timeout=60).json(); print(list(j), list(j["results"][0]), j.get("next"))
-@bloc
-def bio():
-    r=S.get("https://opendata.agencebio.org/api/gouv/operateurs/?departements=14&nb=2&debut=0",timeout=60); print(r.status_code,masque(r.text[:200])); j=r.json(); print(j.get("nbTotal"),{k:type(v).__name__ for k,v in j["items"][0].items()})
+def atout(): tete("59c36c6a88ee3826d5998a35")
 @bloc
 def afnic():
-    for m in ("202612","202611","202610"):
-        for n in ("%s_OPENDATA_A-NomsDeDomaineEnPointFr.zip"%m,):
-            u="https://www.afnic.fr/wp-media/ftp/documentsOpenData/"+n; r=S.get(u,timeout=600); print(m,r.status_code,len(r.content),r.headers.get("content-type"))
-            if r.status_code==200 and r.content[:2]==b"PK":
-                z=zipfile.ZipFile(io.BytesIO(r.content)); print(z.namelist()); f=z.open(z.namelist()[0]); L=[f.readline().decode("latin1") for _ in range(4)]; print(*L)
-                return
-@bloc
-def datagouv():
-    vus=set()
-    for q in ("telephone siret","annuaire professionnels telephone","coordonnées entreprises téléphone email","hébergements classés","diagnostiqueurs immobiliers","commerces téléphone","artisans annuaire","organismes de formation","taxis vtc","restaurants telephone"):
-        j=S.get("https://www.data.gouv.fr/api/1/datasets/",params={"q":q,"page_size":12},timeout=60).json()
-        for d in j["data"]:
-            if d["id"] in vus: continue
-            vus.add(d["id"]); print(q,"|",d["title"][:80],"|",(d.get("organization") or {}).get("name"),"|",d["id"],"|",(d.get("last_update") or "")[:10],"|",[(x["format"],x.get("filesize")) for x in d["resources"][:3]] if isinstance(d["resources"],list) else "")
+    z=zipfile.ZipFile(io.BytesIO(S.get("https://www.afnic.fr/wp-media/ftp/documentsOpenData/202611_OPENDATA_A-NomsDeDomaineEnPointFr.zip",timeout=600).content)); z.extractall("af")
+    import glob; f=glob.glob("af/*.csv")[0]
+    n={};a=0
+    for l in csv.reader(open(f,encoding="latin1"),delimiter=";"):
+        if len(l)<12 or l[11] or not l[10].endswith(("2025","2026")) and not l[10].endswith("2024"): continue
+        n[(l[6],l[7],bool(l[8]))]=n.get((l[6],l[7],bool(l[8])),0)+1
+    print(sorted(n.items(),key=lambda x:-x[1])[:10])

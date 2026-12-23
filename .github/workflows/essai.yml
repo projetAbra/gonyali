@@ -7,10 +7,14 @@ permissions:
 jobs:
   essai:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
-      - run: pip install -q duckdb==2.0.1 requests==2.32.5
+      - run: |
+          pip install -q duckdb==2.0.1 requests==2.32.5 osmium==4.4.0 pyarrow aiohttp pyproj==3.8.0 numpy==2.5.3
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          git fetch -q --depth 1 origin donnees && mkdir -p /tmp/prec && git archive FETCH_HEAD | tar -x -C /tmp/prec
+      - run: python -u outils/creations/coordonnees.py --sortie /tmp/lieux --travail /tmp/travail
       - run: python -u essai/voir.py

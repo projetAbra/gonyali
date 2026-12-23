@@ -242,25 +242,28 @@ function liensConfirmation(r) {
     h("button", { class: "btn btn-petit", type: "button", "aria-pressed": String(!!r.confirme), onclick: () => { majRdv(r, { confirme: !r.confirme, confirmePar: monNom() || "", confirmeLe: new Date().toISOString() }); } }, icone("coche"), r.confirme ? "Confirmé" : "Marquer confirmé")
   ];
 }
-function prochainJourOuvre() { let d = ajouterJours(aujourdhui(), 1); while ([0, 6].includes(jourSemaine(d))) d = ajouterJours(d, 1); return d; }
+function prochainJourOuvre() { let d = ajouterJours(aujourdhui(), 1); while (!jourOuvre(d)) d = ajouterJours(d, 1); return d; }
 const aConfirmer = () => { const d = prochainJourOuvre(); return etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "prevu" && r.date === d && !r.confirme && r.source !== "outlook").sort(triRdv); };
 
 /* ---------- Le résultat d'un rendez-vous, et les relances ---------- */
 const RESULTATS = [["vendu", "Vendu"], ["devis", "Devis envoyé"], ["relancer", "À relancer"], ["sanssuite", "Sans suite"]];
 const aRelancer = () => etat.rdvs.filter((r) => ["devis", "relancer"].includes(r.resultat) && r.relance && r.relance <= aujourdhui()).sort((a, b) => a.relance.localeCompare(b.relance));
+// Le résultat se note en un geste : un rendez-vous prévu passe en « fait », un devis se relance sous une semaine, une vente fait un client.
+function noterResultat(r, v) {
+  const p = r.prospectId ? etat.parId.get(r.prospectId) : null, champs = { resultat: v, resultatLe: v ? new Date().toISOString() : "" };
+  if (v && r.statut === "prevu") champs.statut = "fait";
+  if ((v === "devis" || v === "relancer") && !r.relance) champs.relance = ajouterJours(aujourdhui(), 7);
+  majRdv(r, champs);
+  if (v === "vendu" && p && etatDe(p).statut !== "client") { changerEtat(p, { statut: "client" }); toast(nomAffiche(p) + " passe en « Déjà client »."); }
+}
 function blocResultat(r) {
-  const p = r.prospectId ? etat.parId.get(r.prospectId) : null;
   const montant = h("input", { class: "saisie", type: "number", min: 0, step: 10, value: r.montant === null || r.montant === undefined ? "" : r.montant, "aria-label": "Montant (euros)", placeholder: "En euros" });
   montant.addEventListener("change", () => majRdv(r, { montant: montant.value === "" ? null : Math.max(0, Number(montant.value) || 0) }));
   const relance = h("input", { class: "saisie", type: "date", value: r.relance || "", "aria-label": "Relancer le" });
   relance.addEventListener("change", () => majRdv(r, { relance: relance.value }));
   return h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Résultat"),
     h("div", { class: "puces", role: "group", "aria-label": "Résultat du rendez-vous" }, RESULTATS.map(([k, t]) => puce(t, r.resultat === k, () => {
-      const v = r.resultat === k ? "" : k, champs = { resultat: v, resultatLe: v ? new Date().toISOString() : "" };
-      if (v && r.statut === "prevu") champs.statut = "fait";
-      if ((v === "devis" || v === "relancer") && !r.relance) champs.relance = ajouterJours(aujourdhui(), 7);
-      majRdv(r, champs);
-      if (v === "vendu" && p && etatDe(p).statut !== "client") { changerEtat(p, { statut: "client" }); toast(nomAffiche(p) + " passe en « Déjà client »."); }
+      noterResultat(r, r.resultat === k ? "" : k);
     }))),
     r.resultat ? h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Montant"), montant),
       ["devis", "relancer"].includes(r.resultat) ? h("label", { class: "champ" }, h("span", null, "Relancer le"), relance) : null) : null);
@@ -274,7 +277,7 @@ function ouvrirListeRdv(titre, aide, liste, actions) {
       l.length ? h("div", { class: "groupe-liste" }, l.map((r) => {
         const com = commercialDe(r.commercial);
         return h("div", { class: "ligne", style: { display: "grid", gap: "8px" } },
-          h("button", { class: "lien-rdv", type: "button", onclick: () => ouvrirRdvFiche(r) }, h("b", null, r.titre || "Rendez-vous"),
+          h("button", { class: "lien-rdv", type: "button", onclick: () => ouvrirRdvFiche(r) }, h("b", null, titreRdv(r)),
             h("span", { class: "aide" }, majuscule(jourTexte(r.date)) + ", " + heureTexte(minutesDe(r.heure)) + (com ? ", avec " + com.nom : "") + (r.prisPar ? ", pris par " + r.prisPar : "") + (r.relance ? ", relance prévue le " + dateTexte(r.relance) : ""))),
           h("div", { class: "actions" }, actions(r)));
       })) : h("p", { class: "aide" }, "Rien pour l'instant.")]);
@@ -316,7 +319,7 @@ function semaineAgenda(v, c, date, liste) {
         const com = commercialDe(r.commercial);
         return h("button", { class: "rdv-semaine " + (r.type || "rdv"), type: "button", onclick: () => ouvrirRdvFiche(r) },
           h("span", { class: "heure" }, r.type === "occupe" && r.duree >= 1440 ? "Journée" : heureTexte(minutesDe(r.heure))),
-          h("span", null, (r.type === "visite" ? "Visite : " : r.type === "occupe" ? "Occupé : " : "") + (r.titre || "Rendez-vous") + (tous && com ? " (" + com.nom + ")" : "")),
+          h("span", null, (r.type === "visite" ? "Visite : " : r.type === "occupe" ? "Occupé : " : "") + titreRdv(r) + (tous && com ? " (" + com.nom + ")" : "")),
           h("span", { class: "marques" }, r.crm ? h("i", { title: "Saisi dans le CRM" }, icone("coche")) : null, r.confirme ? h("i", { title: "Confirmé au client" }, icone("bulle")) : null));
       })));
   });

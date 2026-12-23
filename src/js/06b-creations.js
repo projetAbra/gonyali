@@ -363,7 +363,8 @@ const CoucheCreations = L.Layer.extend({
     ctx.setTransform(r, 0, 0, r, 0, 0);
     ctx.clearRect(0, 0, taille.x, taille.y);
     creations.bulles = []; creations.dessines = [];
-    if (!creations.index) return;
+    // La densité remplace points et bulles : une seule façon de lire la carte à la fois.
+    if (!creations.index || affichage.mode === "densite") return;
     const cs = getComputedStyle(document.documentElement), v = (n, d) => cs.getPropertyValue(n).trim() || d;
     const coul = { texte: v("--texte", "#1d1d1f"), plein: v("--plein", "#fff"), orange: v("--orange", "#ff9500"), violet: v("--violet", "#af52de"),
       gris: v("--gris", "#8e8e93"), bleu: v("--bleu", "#0071e3") };
@@ -498,7 +499,7 @@ function formeCreation(x) {
   if (/^55|^56/.test(n)) return "Société anonyme";
   return "Société";
 }
-function nomCreation(x) { return x.enseigne && normaliser(x.enseigne) !== normaliser(x.nom) ? x.enseigne : x.nom; }
+function nomCreation(x) { return nomLisible(x.enseigne && normaliser(x.enseigne) !== normaliser(x.nom) ? x.enseigne : x.nom); }
 function ilYaTexte(iso) {
   const j = Math.round((dateLocale(aujourdhui()) - dateLocale(iso)) / 864e5);
   if (j < 0) return "démarre le " + dateTexte(iso);
@@ -678,7 +679,7 @@ function construireCreation(el, x) {
   const lignes = [
     ["Créée le", dateTexte(x.creation) + ", " + ilYaTexte(x.creation)],
     ["Activité", [libelleNaf(x.naf), x.naf].filter(Boolean).join(", ")],
-    ["Adresse", [x.adresse, [x.cp, x.commune].filter(Boolean).join(" ")].filter(Boolean).join(", ") + (x.d.includes("c") ? " (position au centre de la commune)" : "")],
+    ["Adresse", [adresseLisible(x.adresse), [x.cp, x.commune].filter(Boolean).join(" ")].filter(Boolean).join(", ") + (x.d.includes("c") ? " (position au centre de la commune)" : "")],
     ["Forme", formeCreation(x)],
     ["Effectif", effectifCreation(x) || "Non renseigné"],
     ["Établissement", x.d.includes("s") ? "Siège" + (x.d.includes("l") ? ", local ouvert récemment" : "") : "Établissement secondaire" + (x.d.includes("l") ? ", ouvert récemment" : "")],
@@ -692,7 +693,7 @@ function construireCreation(el, x) {
   if (x.ec) lignes.push(["Profil", ECARTES_TEXTE[x.ec] + ", écarté d'habitude"]);
   ajouter(el, [
     h("div", { class: "entete-vue fiche" }, h("h2", null, nomCreation(x)),
-      nomCreation(x) !== x.nom ? h("p", { class: "aide" }, x.nom) : null,
+      normaliser(nomCreation(x)) !== normaliser(x.nom) ? h("p", { class: "aide" }, nomLisible(x.nom)) : null,
       h("p", { class: "aide" }, [libelleNaf(x.naf), x.commune].filter(Boolean).join(", "))),
     x.nouvelle ? h("div", { class: "alerte nouvelle" }, h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle")),
       h("p", null, "Nouvelle : arrivée avec la mise à jour du " + dateTexte(creations.index.edition) + ".")) : null,

@@ -7,7 +7,8 @@ const feuille = {
   actif() { return window.matchMedia && window.matchMedia("(max-width: 1000px)").matches; },
   hauteurs() {
     const p = $("#panneau"), H = p.offsetHeight, vh = window.innerHeight;
-    return { bas: Math.max(0, H - 150), moitie: Math.max(0, H - Math.round(vh * .52)), haut: 0 };
+    // En bas, il reste la poignée et le titre ; au milieu, un peu moins de la moitié de l'écran, barre du bas comprise.
+    return { bas: Math.max(0, H - 74), moitie: Math.max(0, H - Math.round(vh * .46)), haut: 0 };
   },
   monter(pos, instantane) {
     if (!this.actif()) { $("#panneau").style.removeProperty("--feuille"); return; }
@@ -25,7 +26,7 @@ const feuille = {
     const p = $("#panneau");
     let depart = null;
     $("#i-lieu").addEventListener("focus", () => { if (this.actif()) { this.position = ""; this.monter("bas"); } });
-    const prise = [$("#poignee"), $("#panneau-tete"), $("#onglets")];
+    const prise = [$("#poignee"), $("#panneau-tete")];
     const bas = (e) => {
       if (!this.actif() || (e.target.closest("button, input, a, select") && e.currentTarget !== $("#poignee"))) return;
       const y = this.hauteurs()[this.position] || 0;
@@ -216,6 +217,7 @@ function ouvrirApp(vague) {
     app.hidden = false;
     carte.init();
     affichage.preparer();
+    densite.preparer();
     creations.pret = creations.preparer();
     preparerOnglets();
     preparerRechercheLieu();
@@ -228,6 +230,9 @@ function ouvrirApp(vague) {
     carte.map.on("dragstart", () => { if (feuille.actif() && feuille.position !== "bas") feuille.monter("bas"); });
     quandChange(majVues);
     appPrete = true;
+    app.dataset.espace = ongletActuel;
+    ONGLETS.forEach(([o]) => { const b = $("#o-" + o); b.setAttribute("aria-selected", String(o === ongletActuel)); b.tabIndex = o === ongletActuel ? 0 : -1; $("#v-" + o).hidden = o !== ongletActuel; });
+    carte.attenuer(ongletActuel === "agenda" || ongletActuel === "aujourdhui");
   } else app.hidden = false;
   if (!acc.hidden) anim.sortie(acc, { duree: .25 }).then(() => { acc.hidden = true; });
   carte.lireCouleurs();
@@ -253,7 +258,7 @@ function ouvrirApp(vague) {
 function majVues(raisons) {
   const r = (x) => raisons.has(x);
   if (!r("ouverture")) carte.afficherSelection(false);
-  if (r("etat") || r("placement") || r("campagnes") || r("ouverture")) carte.recolorer();
+  if (r("etat") || r("placement") || r("campagnes") || r("ouverture") || r("priorites")) carte.recolorer(); else carte.legende();
   const sel = etat.selection, c = $("#compteur");
   vider(c);
   ajouter(c, [h("b", null, fmt.format(sel.length)), sel.length > 1 ? " prospects" : " prospect", ", ", h("b", null, fmt.format(sel.filter((p) => p.tel).length)), " avec téléphone"]);
@@ -294,6 +299,7 @@ function ouvrirMenu() {
     etat.rdvs.length ? item("calendrier", "Exporter l'agenda (Excel)", () => exporterAgenda()) : null,
     h("hr"),
     item("groupe", "L'équipe", () => ouvrirEquipe()),
+    estGerant() ? item("graphique", "Objectifs du mois", () => ouvrirObjectifs()) : null,
     item("copier", "Copie pour le CRM", () => ouvrirModeleCrm()),
     item("etoile", etat.prioritaires ? "Communes prioritaires (" + fmt.format(etat.prioritaires.codes.length) + ")" : "Ajouter des communes prioritaires", () => listeAnnexe("prioritaires")),
     item("croix", etat.exclusions ? "Liste d'exclusion (" + fmt.format(etat.exclusions.sirens.length + etat.exclusions.sirets.length + etat.exclusions.noms.length) + ")" : "Ajouter une liste d'exclusion", () => listeAnnexe("exclusions")),
@@ -399,14 +405,14 @@ function ouvrirPalette() {
   let choix = [], i = 0;
   const actions = [
     estGerant() ? ["Lancer une campagne avec la sélection", "telephone", () => nouvelleCampagne()] : ["Appeler la sélection", "telephone", () => appelerSelection()], ["Ajouter un rendez-vous", "calendrier", () => { montrerOnglet("agenda"); ouvrirPriseRdv(null, {}); }],
-    ["Voir l'agenda", "calendrier", () => montrerOnglet("agenda")], ["Voir les campagnes", "telephone", () => montrerOnglet("phoning")],
+    ["La page du jour", "soleil", () => montrerOnglet("aujourdhui")], ["Autour de moi", "viser", () => ouvrirTerrain()], ["Densité sur la carte", "hexagone", () => densite.activer(!densite.actif)], ["Voir l'agenda", "calendrier", () => montrerOnglet("agenda")], ["Voir les campagnes", "telephone", () => montrerOnglet("phoning")],
     ["Importer des fichiers", "importer", () => $("#f-import").click()], ["Exporter la sélection", "exporter", () => exporterSelection()],
     ["Tracer un rayon", "rayon", () => carte.choisirOutil("rayon")], ["Zone en temps de route", "temps", () => carte.choisirOutil("temps")], ["Tracer au lasso", "lasso", () => carte.choisirOutil("lasso")],
     ["Effacer la zone", "croix", () => carte.effacerZone()], ["Découper en secteurs", "groupe", () => { montrerOnglet("prospects"); ouvrirSecteurs(); }],
     ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }],
-    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Copie pour le CRM", "copier", () => ouvrirModeleCrm()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
+    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Copie pour le CRM", "copier", () => ouvrirModeleCrm()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], estGerant() ? ["Objectifs du mois", "graphique", () => ouvrirObjectifs()] : null, ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
-    ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]];
+    ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]].filter(Boolean);
   const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { if (!dialogueEstOuvert()) v.hidden = true; }); };
   const remplir = () => {
     const q = normaliser(champ.value), mots = q.split(" ").filter(Boolean);
@@ -494,10 +500,14 @@ async function demarrer() {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); ouvrirPalette(); }
     if (e.key === "Escape" && carte.outil) carte.choisirOutil("");
   });
+  // La première ouverture de la journée montre la page du jour ; ensuite, on revient où l'on était.
+  const dernier = await stock.lire("onglet");
+  if (dernier && dernier.jour === aujourdhui() && ONGLETS.some((o) => o[0] === dernier.id)) ongletActuel = dernier.id;
   const deja = await chargerTout();
   await chargerVues();
   await chargerTerritoires();
   await chargerReglagesEspace();
+  await chargerObjectifs();
   // Des données d'exemple d'une ancienne version : elles s'en vont, l'outil ne s'ouvre qu'avec un espace.
   if (etat.exemple) await toutEffacer(true);
   if (partageActif()) {

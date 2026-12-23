@@ -8,7 +8,7 @@
 const SERVEUR = { url: "https://qgpqykgwaonlstkegmly.supabase.co", cle: "sb_publishable_Ue_MD-gwNueyaila-orG8A_JjsI1Szp" };
 const ADRESSE_PUBLIQUE = "https://projetabra.github.io/gonyali/";
 const CHAMPS_PROSPECT = ["nom", "enseigne", "siren", "siret", "tel", "mail", "site", "source", "creation", "activite", "naf", "effectif", "dirigeant", "qualite",
-  "adresse", "cp", "ville", "insee", "lat", "lon", "geo", "geoEchec", "adresseEchec", "etab", "signes", "tempsRoute", "origines", "telManuel", "mailManuel", "contact", "telFaux"];
+  "adresse", "cp", "ville", "insee", "lat", "lon", "geo", "geoEchec", "adresseEchec", "etab", "signes", "tempsRoute", "origines", "telManuel", "mailManuel", "contact", "telFaux", "annuaire"];
 const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "responsable", "maj"];
 const DUREE_VERROU = 180000;   // une entreprise reste réservée trois minutes, prolongées tant que sa fiche d'appel est ouverte
 
@@ -216,6 +216,7 @@ function valeursLocales(type, cle) {
     case "vue": { const v = vueDeCle(cle); return v ? copieProfonde(v) : null; }
     case "territoire": return valeursTerritoire(cle);
     case "reglage": return valeursReglage(cle);
+    case "objectif": return valeursObjectif(cle);
     case "verrou": return partage.verrous.get(cle) || null;
     case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
@@ -522,6 +523,7 @@ const APPLIQUER = {
     }
     e.appels = l.slice(-60);
     rangerEtat(pid, e);
+    if (etat.parId.has(pid)) noter(etat.parId.get(pid));
     recepteur.etats = true; recepteur.appels = true;
   },
   campagne(cle, d, supprime) {
@@ -641,6 +643,8 @@ function apresReception() {
   recepteur = {};
   if (r.prospects || r.fiches || r.listes) { marquerPrioritaires(); enregistrerProspectsPlusTard(); }
   if (r.etats) enregistrerEtats();
+  // Les appels de l'équipe font apprendre l'outil : tout de suite à la première réception, puis de temps en temps.
+  if (r.appels || r.prospects) { if (!intelligence.a || !intelligence.a.base.n) { if (refaireAnalyse()) etat.prospects.forEach(noter); } else actualiserAnalyseBientot(); }
   if (r.campagnes) enregistrerCampagnes();
   if (r.agenda || r.equipe) { agendaUi.plans.clear(); agendaUi.dessine = ""; enregistrerAgenda(); }
   if (r.imports) stock.ecrire("imports", etat.imports);
@@ -656,6 +660,7 @@ function apresReception() {
   if (r.campagnes) recalculer("campagnes");
   if (r.vues) recalculer("vues");
   if (r.territoires) recalculer("perimetre");
+  if (r.objectifs) recalculer("objectifs");
   if (r.agenda || r.equipe) { recalculer("agenda"); placerRdvs(); }
   if (typeof rafraichirAppels === "function") rafraichirAppels(r);
   indiquerPartage();
@@ -756,7 +761,7 @@ function ligneActivite(x) {
   } else if (x.type === "rdv") {
     const com = commercialDe(x.r.commercial);
     qui = x.r.prisPar || "Quelqu'un"; couleur = "var(--vert)";
-    quoi = "a posé un rendez-vous" + (x.r.titre ? " avec " + x.r.titre : "") + (com ? " pour " + com.nom : "") + ", " + jourTexte(x.r.date);
+    quoi = "a posé un rendez-vous" + (x.r.titre ? " avec " + nomLisible(x.r.titre) : "") + (com ? " pour " + com.nom : "") + ", " + jourTexte(x.r.date);
     ouvrir = () => ouvrirRdvFiche(x.r);
   } else if (x.type === "campagne") {
     qui = x.c.creePar || "Quelqu'un"; couleur = "var(--bleu)";

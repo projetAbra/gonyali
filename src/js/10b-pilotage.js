@@ -1,45 +1,46 @@
-/* L'espace Pilotage : ce que l'équipe a produit sur la période (appels, joints, rendez-vous pris, faits, ventes),
-   le classement des appelants, les résultats des commerciaux, l'avancée des campagnes, les meilleures heures,
-   et l'export de tout cela vers Excel pour le point d'équipe. */
+/* L'espace Pilotage, en grand sur ordinateur : le mois face à l'objectif, la période face à la précédente, le détail jour par
+   jour, ce qui marche (métier, ancienneté, effectif, heure), quand on joint, chaque appelant et chaque commercial, les
+   objections et la qualité des rendez-vous. Chaque bloc commence par ce qu'il faut en retenir, et s'ouvre en tableau.
+   L'export vers Excel reprend tout, pour le point d'équipe. */
 
-const pilotageUi = { periode: "7" };
-const PERIODES = [["jour", "Aujourd'hui"], ["7", "7 jours"], ["30", "30 jours"], ["tout", "Tout"]];
-function debutPeriode(k) {
-  if (k === "tout") return { iso: "", jour: "" };
-  const jour = ajouterJours(aujourdhui(), k === "jour" ? 0 : -(Number(k) - 1));
-  return { iso: dateLocale(jour).toISOString(), jour };
+const pilotageUi = { periode: "30", qui: "", critere: "famille" };
+const PERIODES = [["jour", "Jour"], ["7", "7 jours"], ["30", "30 jours"], ["90", "90 jours"], ["tout", "Tout"]];
+// Les bornes d'une période (« fin » exclue) ; « avant » : la période juste avant, de même longueur.
+function debutPeriode(k, avant) {
+  if (k === "tout") return { iso: "", jour: "", isoFin: "", jourFin: "" };
+  const n = k === "jour" ? 1 : Number(k), jour = ajouterJours(aujourdhui(), -(n - 1) - (avant ? n : 0)), fin = avant ? ajouterJours(jour, n) : "";
+  return { iso: dateLocale(jour).toISOString(), jour, isoFin: fin ? dateLocale(fin).toISOString() : "", jourFin: fin };
 }
-// Ce que chacun voit : l'encadrement, toute l'équipe ; les IC et les téléprospecteurs, leurs propres chiffres
-// (leurs appels, les rendez-vous qu'ils ont pris, et ceux qu'ils ont reçus s'ils vont en rendez-vous).
-// L'encadrement voit son périmètre (toute la BU, une région, une équipe).
+// Ce que chacun voit : l'encadrement, son périmètre (toute la BU, une région, une équipe), ou une personne de ce périmètre ;
+// les IC et les téléprospecteurs, leurs propres chiffres (leurs appels, les rendez-vous qu'ils ont pris ou reçus).
+function chiffresDe(uid, nom) {
+  const n = normaliser(nom), commerciaux = new Set(etat.equipe.commerciaux.filter((c) => (uid && c.membre === uid) || (!c.membre && n && normaliser(c.nom) === n)).map((c) => c.id));
+  return { uid, nom: n, commerciaux, appel: (a) => (a.uid && uid ? a.uid === uid : !!n && normaliser(a.par || "") === n), rdv: (r) => commerciaux.has(r.commercial) || (!!n && normaliser(r.prisPar || "") === n) };
+}
 function perimetrePilotage() {
-  if (estGerant()) {
-    const q = perimetreActuel();
-    if (q.tout) return null;
-    return { equipe: true, nomPerimetre: q.nom, commerciaux: new Set(etat.equipe.commerciaux.filter((c) => commercialDuPerimetre(c, q)).map((c) => c.id)),
-      appel: (a) => appelDuPerimetre(a, q), rdv: (r) => rdvDuPerimetre(r, q) };
-  }
-  const uid = monId(), nom = normaliser(monNom());
-  const commerciaux = new Set(etat.equipe.commerciaux.filter((c) => c.membre === uid || (!c.membre && nom && normaliser(c.nom) === nom)).map((c) => c.id));
-  return { uid, nom, commerciaux,
-    appel: (a) => (a.uid ? a.uid === uid : !!nom && normaliser(a.par || "") === nom),
-    rdv: (r) => commerciaux.has(r.commercial) || (!!nom && normaliser(r.prisPar || "") === nom) };
+  if (!estGerant()) return chiffresDe(monId(), monNom());
+  if (pilotageUi.qui) { const m = membreDe(pilotageUi.qui); return Object.assign(chiffresDe(m ? m.id : "", pilotageUi.qui), { equipe: true, nomPerimetre: pilotageUi.qui, personne: pilotageUi.qui }); }
+  const q = perimetreActuel();
+  if (q.tout) return null;
+  return { equipe: true, nomPerimetre: q.nom, commerciaux: new Set(etat.equipe.commerciaux.filter((c) => commercialDuPerimetre(c, q)).map((c) => c.id)),
+    appel: (a) => appelDuPerimetre(a, q), rdv: (r) => rdvDuPerimetre(r, q) };
 }
-function chiffresPilotage(k) {
-  const d = debutPeriode(k), auj = aujourdhui(), q = perimetrePilotage();
-  const dans = (iso) => !d.iso || (iso || "") >= d.iso;
+function chiffresPilotage(k, avant) {
+  const d = debutPeriode(k, avant), auj = aujourdhui(), q = perimetrePilotage();
+  const dans = (iso) => (!d.iso || (iso || "") >= d.iso) && (!d.isoFin || (iso || "") < d.isoFin), dansJour = (j) => (!d.jour || j >= d.jour) && (!d.jourFin || j < d.jourFin);
   const appels = tousLesAppels((a) => !a.importe && dans(a.le) && (!q || q.appel(a)));
   const rdvs = etat.rdvs.filter((r) => r.type === "rdv" && r.source !== "outlook" && (!q || q.rdv(r)));
   // Les rendez-vous que l'équipe a posés : au phoning ou à la main (pas ceux importés d'un fichier ou d'Outlook).
   const pris = rdvs.filter((r) => (r.source === "phoning" || r.source === "manuel" || (r.source === "exemple" && r.campagne)) && dans(r.creeLe));
-  const faits = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "fait" && (!d.jour || r.date >= d.jour) && r.date <= auj && (!q || q.rdv(r)));
+  const faits = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "fait" && dansJour(r.date) && r.date <= auj && (!q || q.rdv(r)));
   const ventes = etat.rdvs.filter((r) => r.resultat === "vendu" && dans(r.resultatLe || (r.date + "T12:00:00")) && (!q || q.rdv(r)));
   const joints = appels.filter((a) => JOINTS.includes(a.issue)).length;
-  // Les appelants : appels, joints, rendez-vous pris.
+  // Les appelants : appels, joints, rendez-vous pris, et leur rythme jour par jour.
   const parAppelant = new Map();
   appels.forEach((a) => {
-    const n = a.par || "Sans nom", x = parAppelant.get(n) || { nom: n, appels: 0, joints: 0, rdv: 0 };
+    const n = a.par || "Sans nom", x = parAppelant.get(n) || { nom: n, appels: 0, joints: 0, rdv: 0, parJour: {} }, j = isoLocal(new Date(a.le));
     x.appels++; if (JOINTS.includes(a.issue)) x.joints++; if (a.issue === "rdv") x.rdv++;
+    x.parJour[j] = (x.parJour[j] || 0) + 1;
     parAppelant.set(n, x);
   });
   const appelants = Array.from(parAppelant.values()).sort((a, b) => b.rdv - a.rdv || b.joints - a.joints || b.appels - a.appels);
@@ -49,63 +50,181 @@ function chiffresPilotage(k) {
     return { c, avenir: rdvs.filter((r) => r.commercial === c.id && r.statut === "prevu" && r.date >= auj).length, pris: pris.filter((r) => r.commercial === c.id).length,
       faits: f.length, ventes: v.length, ca: v.reduce((s, r) => s + (Number(r.montant) || 0), 0), devis: etat.rdvs.filter((r) => r.commercial === c.id && r.resultat === "devis").length };
   }).filter((x) => x.avenir || x.pris || x.faits || x.ventes);
-  return { d, appels, joints, pris, faits, ventes, ca: ventes.reduce((s, r) => s + (Number(r.montant) || 0), 0), appelants, commerciaux, perso: !!q && !q.equipe, nomPerimetre: q && q.nomPerimetre };
+  return { d, q, appels, joints, pris, faits, ventes, ca: ventes.reduce((s, r) => s + (Number(r.montant) || 0), 0), appelants, commerciaux, perso: !!q && !q.equipe, nomPerimetre: q && q.nomPerimetre };
 }
 const fmtEuros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const partDe = (a, b) => (b ? fmtPct.format(a / b) : "0 %");
+
+/* ---------- Les blocs ---------- */
+// Un bloc : son titre, ce qu'il faut en retenir, le graphique, et le tableau derrière.
+function blocPilotage(id, titre, phrase, contenu, coin) {
+  return h("section", { class: "bloc carte-pilotage", id }, h("div", { class: "tete-bloc" }, h("h3", { class: "titre-bloc" }, titre), coin || null), phrase ? h("p", { class: "retenir" }, phrase) : null, contenu);
+}
+// Une mesure face à la période d'avant : l'écart, en mots quand il est nul.
+// La couleur ne vient que si l'écart dépasse ce que le hasard donne d'une période à l'autre ; sinon le chiffre reste gris.
+function ecart(n, avant, o) {
+  o = o || {};
+  if (avant === null || avant === undefined) return null;
+  if (!avant && !n) return null;
+  const v = o.points ? n - avant : avant ? (n - avant) / avant : null;
+  if (v === null) return h("small", { class: "ecart" }, "aucun avant");
+  const nul = o.points ? Math.abs(v) < .005 : Math.abs(v) < .01, texte = nul ? "comme avant" : (v > 0 ? "+" : "-") + (o.points ? fmt1.format(Math.abs(v) * 100) + " points" : fmtPct.format(Math.abs(v)));
+  const z = o.z !== undefined ? o.z : (n - avant) / Math.sqrt(n + avant || 1), net = Math.abs(z) >= seuilNet(1);
+  return h("small", { class: "ecart" + (nul || !net ? "" : v > 0 ? " hausse" : " baisse"), title: nul ? null : "Face à la période d'avant." + (net ? "" : " Un écart de cette taille peut venir du hasard.") }, texte);
+}
+function phraseJours(x, y, jours) {
+  const ouvres = jours.filter(jourOuvre).length || 1, n = x.appels.length / ouvres;
+  if (!x.appels.length) return "Aucun appel sur la période.";
+  const debut = fmt1.format(n) + " appels et " + fmt1.format(x.pris.length / ouvres) + " rendez-vous par jour ouvré";
+  if (!y || !y.appels.length) return debut + ".";
+  const v = (x.appels.length - y.appels.length) / y.appels.length;
+  return debut + (Math.abs(v) < .04 ? ", au même rythme que la période d'avant." : ", " + fmtPct.format(Math.abs(v)) + (v > 0 ? " d'appels de plus" : " d'appels de moins") + " que la période d'avant.");
+}
+// Le jour par jour : deux rangées, le même axe. Au-delà de trois mois, semaine par semaine.
+function serieJours(x) {
+  const auj = aujourdhui(), parJ = {}, parR = {};
+  x.appels.forEach((a) => { const j = isoLocal(new Date(a.le)); parJ[j] = (parJ[j] || 0) + 1; });
+  x.pris.forEach((r) => { const j = isoLocal(new Date(r.creeLe)); parR[j] = (parR[j] || 0) + 1; });
+  const connus = Object.keys(parJ).concat(Object.keys(parR)).sort(), debut = x.d.jour || (connus[0] && connus[0] > ajouterJours(auj, -119) ? connus[0] : ajouterJours(auj, -119)), jours = [];
+  // Les samedis et dimanches sans rien ne prennent pas de place.
+  for (let d = debut; d <= auj; d = ajouterJours(d, 1)) if (parJ[d] || parR[d] || ![0, 6].includes(jourSemaine(d))) jours.push(d);
+  return { jours, appels: jours.map((d) => parJ[d] || 0), rdvs: jours.map((d) => parR[d] || 0) };
+}
+const ORDRE_CRITERE = { essai: ESSAIS.map((e) => e[0]), age: TRANCHES_AGE.map((t) => t[0]), salaries: ["non", "oui"], enseigne: ["non", "oui"], ligne: ["fixe", "mobile"] };
+// Ce qui marche : les rendez-vous pour cent appels de chaque groupe, face à la moyenne.
+function groupesDe(a, critere) {
+  if (critere === "heure") return HEURES_APPEL.filter((hh) => a.heures[hh]).map((hh) => ({ cle: String(hh), nom: hh + " h", n: a.heures[hh].n, r: a.heures[hh].r }));
+  const c = CRITERES.find((x) => x.cle === critere), g = a.groupes[critere] || {}, l = Object.keys(g).map((k) => ({ cle: k, nom: c.texte(k), n: g[k].n, r: g[k].r, valeur: g[k].valeur }));
+  return ORDRE_CRITERE[critere] ? l.sort((x, y) => ORDRE_CRITERE[critere].indexOf(x.cle) - ORDRE_CRITERE[critere].indexOf(y.cle)) : l.sort((x, y) => y.r / y.n - x.r / x.n);
+}
+function phraseGroupes(a, critere) {
+  if (a.base.r < 5) return "Encore quelques rendez-vous, et Gonyali dira ce qui marche le mieux.";
+  // Le groupe dont l'écart à la moyenne est le plus sûr, pas celui qui a la plus grande barre avec dix appels.
+  const l = groupesDe(a, critere).filter((g) => g.n >= 25).map((g) => Object.assign(g, { v: ecartNet(g.r, g.n, a.base.r - g.r, a.base.n - g.n) })).sort((x, y) => y.v - x.v), haut = l[0], bas = l[l.length - 1], seuil = seuilNet(l.length);
+  const nom = (g) => (critere === "heure" ? "À " + g.nom : g.nom);
+  const phrases = [];
+  if (haut && haut.v >= seuil) phrases.push(nom(haut) + " : " + mesure(haut, a) + ".");
+  if (bas && bas !== haut && bas.v <= -seuil) phrases.push(nom(bas) + (phrases.length ? " : " + pourCent(bas.r, bas.n) + " seulement." : " : " + mesure(bas, a) + "."));
+  return phrases.length ? phrases.join(" ") : "Pas d'écart net entre les groupes : la moyenne est de " + pourCent(a.base.r, a.base.n) + " rendez-vous pour 100 appels.";
+}
+const CRITERES_PILOTAGE = [["famille", "Métier"], ["age", "Ancienneté"], ["salaries", "Effectif"], ["heure", "Heure"], ["essai", "Essai"]];
+function blocMarche(x) {
+  const a = analyserAppels(appelsAAnalyser((c) => (!x.d.iso || c.le >= x.d.iso) && (!x.q || x.q.appel(c)))), k = pilotageUi.critere;
+  const choix = h("div", { class: "segments", role: "group", "aria-label": "Comparer par" }, CRITERES_PILOTAGE.map(([c, t]) => h("button", { type: "button", "data-k": "critere:" + c, "aria-pressed": String(c === k), onclick: () => { pilotageUi.critere = c; rendrePilotage(); } }, t)));
+  const l = groupesDe(a, k), assez = l.filter((g) => g.n >= 8), moy = 100 * a.tauxRdv;
+  const contenu = assez.length ? [graphBarres(assez.slice(0, 14).map((g) => ({ nom: g.nom, valeur: 100 * g.r / g.n, detail: preuve(g), peu: g.n < 25 })), { moyenne: moy, titre: "Rendez-vous pour 100 appels", unite: "rendez-vous pour 100 appels" }),
+    h("p", { class: "legende-graphique" }, h("i", { class: "trait-repere" }), "Moyenne : " + fmt1.format(moy) + " rendez-vous pour 100 appels." + (assez.some((g) => g.n < 25) ? " En clair : moins de 25 appels, à lire avec prudence." : "")),
+    tableauDe("Rendez-vous pour 100 appels", [CRITERES_PILOTAGE.find((c) => c[0] === k)[1], "Appels", "Rendez-vous", "Pour 100 appels"], l.map((g) => [g.nom, fmt.format(g.n), fmt.format(g.r), fmt1.format(100 * g.r / g.n)]))]
+    : h("p", { class: "aide" }, "Pas encore assez d'appels sur cette période pour comparer.");
+  return blocPilotage("bloc-marche", "Ce qui marche", phraseGroupes(a, k), [choix, contenu]);
+}
+function blocSemaine(x) {
+  const a = analyserAppels(appelsAAnalyser((c) => (!x.d.iso || c.le >= x.d.iso) && (!x.q || x.q.appel(c)))), cases = {}, cr = meilleurCreneau(a, "");
+  Object.keys(a.semaine).forEach((k) => { const [j, hh] = k.split(":"); (cases[j] = cases[j] || {})[hh] = a.semaine[k]; });
+  const JOURS = [["1", "Lundi"], ["2", "Mardi"], ["3", "Mercredi"], ["4", "Jeudi"], ["5", "Vendredi"]], heures = HEURES_APPEL.filter((hh) => hh >= 8 && hh <= 18);
+  const part = cr ? cr.part : 0;
+  // Quand l'équipe n'a pas d'heure à elle, chaque métier a souvent la sienne.
+  const metiers = Object.keys(a.parFamille).map((k) => ({ k, cr: meilleurCreneau(a, k), n: a.parFamille[k].n })).filter((m) => m.cr && m.cr.source === "metier").sort((m, o) => o.cr.taux / o.cr.reste - m.cr.taux / m.cr.reste).slice(0, 2);
+  const parMetier = metiers.length ? " Mais chaque métier a la sienne : " + enListe(metiers.map((m) => phraseFamille(m.k) + " " + plageTexte(m.cr))) + "." : "";
+  const phrase = a.base.n < 40 ? "Encore " + pluriel(40 - a.base.n, "appel") + " et Gonyali montrera à quelle heure on joint le mieux."
+    : cr ? "On joint le mieux " + plageTexte(cr) + " : " + pct(cr.taux) + " de réponse, contre " + pct(cr.reste) + " le reste du temps. " + majuscule(pct(part)) + " des appels y passent."
+      : "On joint " + pct(a.tauxJoint) + " des entreprises, sans heure nettement meilleure pour toute l'équipe." + parMetier;
+  return blocPilotage("bloc-heures", "Quand on joint", phrase, a.base.n < 40 ? null : [graphSemaine(cases, heures),
+    h("p", { class: "legende-graphique" }, h("span", null, "Moins de réponse"), h("i", { class: "degrade" }), h("span", null, "plus de réponse")),
+    tableauDe("Part des appels qui aboutissent", ["Heure"].concat(JOURS.map((j) => j[1])), heures.map((hh) => [hh + " h"].concat(JOURS.map(([j]) => { const c = (cases[j] || {})[hh]; return c && c.n ? pct(c.j / c.n) + " (" + c.n + ")" : ""; }))))]);
+}
+// Du premier appel à la vente : la part qui passe d'une étape à la suivante, et celle où l'on perd le plus.
+function blocEntonnoir(x) {
+  const etapes = [["Appels", x.appels.length], ["Joints", x.joints], ["Rendez-vous pris", x.pris.length], ["Rendez-vous faits", x.faits.length], ["Ventes", x.ventes.length]], max = Math.max(1, ...etapes.map((e) => e[1]));
+  const phrase = x.ventes.length && x.appels.length ? "Une vente demande " + fmt.format(Math.round(x.appels.length / x.ventes.length)) + " appels et " + fmt1.format(x.pris.length / x.ventes.length) + " rendez-vous pris."
+    : x.pris.length && x.appels.length ? "Un rendez-vous demande " + fmt1.format(x.appels.length / x.pris.length) + " appels." : "";
+  return blocPilotage("bloc-entonnoir", "Du premier appel à la vente", phrase, h("div", { class: "entonnoir" }, etapes.map(([t, n], i) => h("div", { class: "etape-entonnoir" }, h("span", null, t),
+    h("span", { class: "barre" }, h("i", { style: { transform: "scaleX(" + Math.max(n ? .006 : 0, n / max) + ")" } })), h("b", null, fmt.format(n)), h("small", null, i && etapes[i - 1][1] && n <= etapes[i - 1][1] ? pct(n / etapes[i - 1][1]) : "")))));
+}
+function blocAppelants(x, jours) {
+  if (!x.appelants.length || pilotageUi.qui) return null;
+  const ouvres = jours.filter(jourOuvre).slice(-30), n = Math.max(1, ouvres.length), moy = x.appels.length ? 100 * x.appels.filter((a) => a.issue === "rdv").length / x.appels.length : 0, actifs = x.appelants.filter((a) => a.appels >= 30);
+  // Comparer des personnes demande encore plus de prudence : un écart ne se dit que si le hasard ne suffit pas à l'expliquer.
+  const total = actifs.reduce((s, a) => ({ n: s.n + a.appels, r: s.r + a.rdv }), { n: 0, r: 0 }), premier = actifs.slice().sort((a, b) => b.rdv / b.appels - a.rdv / a.appels)[0];
+  const net = actifs.length > 1 && ecartNet(premier.rdv, premier.appels, total.r - premier.rdv, total.n - premier.appels) >= seuilNet(actifs.length);
+  const phrase = net ? premier.nom + " obtient " + fmt1.format(100 * premier.rdv / premier.appels) + " rendez-vous pour 100 appels, contre " + fmt1.format(moy) + " en moyenne."
+    : actifs.length > 1 ? "Aucun écart net entre les appelants : à " + fmt1.format(moy) + " rendez-vous pour 100 appels en moyenne, ces différences peuvent venir du hasard." : "";
+  const ouvrir = (nom) => { if (!estGerant()) return; pilotageUi.qui = nom; rendrePilotage(); $("#v-pilotage").scrollTop = 0; };
+  return blocPilotage("bloc-appelants", x.perso ? "Vos appels" : "Appelants", phrase, h("div", { class: "defile-x" }, h("table", { class: "tableau tableau-equipe" },
+    h("thead", null, h("tr", null, h("th", { scope: "col" }, "Appelant"), h("th", { scope: "col" }, "Rythme"), h("th", { scope: "col" }, "Appels"), h("th", { scope: "col" }, "Par jour"), h("th", { scope: "col" }, "Joints"), h("th", { scope: "col" }, "RDV"), h("th", { scope: "col" }, "Pour 100 appels"))),
+    h("tbody", null, x.appelants.map((a) => h("tr", estGerant() ? { class: "cliquable", onclick: () => ouvrir(a.nom) } : null, h("th", { scope: "row" }, estGerant() ? h("button", { class: "lien-nom", type: "button", onclick: (e) => { e.stopPropagation(); ouvrir(a.nom); } }, a.nom) : a.nom),
+      h("td", null, tendance(ouvres.map((d) => a.parJour[d] || 0), { largeur: 96, texte: "Appels par jour ouvré : " + ouvres.map((d) => a.parJour[d] || 0).join(", ") })),
+      h("td", null, fmt.format(a.appels)), h("td", null, fmt1.format(a.appels / n)), h("td", null, partDe(a.joints, a.appels)), h("td", null, fmt.format(a.rdv)), h("td", null, a.appels ? fmt1.format(100 * a.rdv / a.appels) : "0")))))));
+}
+function blocCommerciaux(x) {
+  if (!x.commerciaux.length) return null;
+  const l = x.commerciaux.filter((c) => c.faits >= 5).sort((a, b) => b.ventes / b.faits - a.ventes / a.faits), v = l[0], t = l.reduce((s, c) => ({ f: s.f + c.faits, v: s.v + c.ventes }), { f: 0, v: 0 });
+  const net = l.length > 1 && v.ventes && ecartNet(v.ventes, v.faits, t.v - v.ventes, t.f - v.faits) >= seuilNet(l.length);
+  const phrase = net ? v.c.nom + " vend une fois sur " + fmt1.format(v.faits / v.ventes) + ", contre une fois sur " + fmt1.format(t.f / t.v) + " en moyenne." : t.v && !x.perso ? "Une vente pour " + fmt1.format(t.f / t.v) + " rendez-vous faits en moyenne" + (l.length > 1 ? ", sans écart net entre les commerciaux." : ".") : "";
+  return blocPilotage("bloc-commerciaux", x.perso ? "Vos rendez-vous" : "Commerciaux", phrase, h("div", { class: "defile-x" }, h("table", { class: "tableau" },
+    h("thead", null, h("tr", null, h("th", { scope: "col" }, "Commercial"), h("th", { scope: "col" }, "RDV reçus"), h("th", { scope: "col" }, "À venir"), h("th", { scope: "col" }, "Faits"), h("th", { scope: "col" }, "Ventes"), h("th", { scope: "col" }, "Chiffre"))),
+    h("tbody", null, x.commerciaux.map((c) => h("tr", null, h("th", { scope: "row" }, c.c.nom), h("td", null, fmt.format(c.pris)), h("td", null, fmt.format(c.avenir)), h("td", null, fmt.format(c.faits)),
+      h("td", null, fmt.format(c.ventes) + (c.faits ? " (" + partDe(c.ventes, c.faits) + ")" : "")), h("td", null, c.ca ? fmtEuros.format(c.ca) : "")))))));
+}
+// La période face à celle d'avant : quatre mesures, l'écart, et la tendance des douze dernières semaines ou des derniers jours.
+function blocChiffres(x, y, serie) {
+  const tuile = (n, titre, sous, e, valeurs) => h("div", { class: "tuile" }, h("span", null, titre), h("b", null, n), h("div", { class: "tuile-pied" }, sous ? h("small", null, sous) : null, e),
+    valeurs && valeurs.length > 4 ? tendance(valeurs.slice(-24), { largeur: 160, hauteur: 26, plein: true, texte: titre + " par jour" }) : null);
+  const taux = x.appels.length ? x.joints / x.appels.length : 0, tauxY = y && y.appels.length ? y.joints / y.appels.length : null;
+  return h("div", { class: "tuiles" },
+    tuile(fmt.format(x.appels.length), "Appels", x.appels.length ? pluriel(x.joints, "joint") : "", ecart(x.appels.length, y && y.appels.length), serie.appels),
+    tuile(partDe(x.joints, x.appels.length), "Taux de réponse", x.appels.length ? "des appels aboutissent" : "", y && tauxY !== null ? ecart(taux, tauxY, { points: true, z: ecartNet(x.joints, x.appels.length, y.joints, y.appels.length) }) : null),
+    tuile(fmt.format(x.pris.length), "Rendez-vous pris", x.appels.length ? fmt1.format(100 * x.appels.filter((a) => a.issue === "rdv").length / x.appels.length) + " pour 100 appels" : "", ecart(x.pris.length, y && y.pris.length), serie.rdvs),
+    tuile(fmt.format(x.ventes.length), "Ventes", x.ca ? fmtEuros.format(x.ca) : x.faits.length ? partDe(x.ventes.length, x.faits.length) + " des rendez-vous faits" : "", ecart(x.ventes.length, y && y.ventes.length)));
+}
+
 function rendrePilotage() {
   const v = $("#v-pilotage");
   if (!v || v.hidden) return;
+  const haut = v.scrollTop, actif = document.activeElement, cle = actif && v.contains(actif) && actif.dataset ? actif.dataset.k : null;
+  bulle.cacher();
+  const x = chiffresPilotage(pilotageUi.periode), y = pilotageUi.periode === "tout" ? null : chiffresPilotage(pilotageUi.periode, true), serie = serieJours(x);
   vider(v);
-  const x = chiffresPilotage(pilotageUi.periode);
-  ajouter(v, h("div", { class: "entete-vue" }, h("h2", null, "Pilotage"),
-    h("p", { class: "aide" }, x.perso ? "Vos chiffres dans l'espace « " + partage.espace.nom + " », à jour en direct : vos appels, les rendez-vous que vous avez pris ou reçus."
-      : x.nomPerimetre ? "L'activité de « " + x.nomPerimetre + " », à jour en direct."
-        : partage.espace ? "Toute l'activité de l'espace « " + partage.espace.nom + " », à jour en direct." : "L'activité enregistrée sur cet appareil. Avec l'espace d'équipe, celle de toute l'équipe.")));
-  const choixPerimetre = selecteurPerimetre();
-  if (choixPerimetre) v.appendChild(choixPerimetre);
-  v.appendChild(h("div", { class: "segments", role: "group", "aria-label": "Période" }, PERIODES.map(([k, t]) =>
-    h("button", { type: "button", "aria-pressed": String(pilotageUi.periode === k), onclick: () => { pilotageUi.periode = k; rendrePilotage(); } }, t))));
-  const taux = (a, b) => (b ? fmtPct.format(a / b) : "0 %");
-  const tuile = (n, titre, sous, coul) => h("div", { class: "tuile" }, h("b", null, n), h("span", null, h("i", { style: { background: "var(" + coul + ")" } }), titre), sous ? h("small", null, sous) : null);
-  v.appendChild(h("div", { class: "tuiles" },
-    tuile(fmt.format(x.appels.length), "appels", "", "--bleu"),
-    tuile(fmt.format(x.joints), "joints", taux(x.joints, x.appels.length) + " des appels", "--cyan"),
-    tuile(fmt.format(x.pris.length), "rendez-vous pris", x.appels.length ? fmt1.format(100 * x.appels.filter((a) => a.issue === "rdv").length / x.appels.length) + " pour 100 appels" : "", "--vert"),
-    tuile(fmt.format(x.faits.length), "rendez-vous faits", "", "--indigo"),
-    tuile(fmt.format(x.ventes.length), x.ventes.length > 1 ? "ventes" : "vente", x.ca ? fmtEuros.format(x.ca) : x.faits.length ? taux(x.ventes.length, x.faits.length) + " des rendez-vous faits" : "", "--orange")));
-  // L'entonnoir.
-  const etapes = [["Appels", x.appels.length, "--bleu"], ["Joints", x.joints, "--cyan"], ["Rendez-vous pris", x.pris.length, "--vert"], ["Rendez-vous faits", x.faits.length, "--indigo"], ["Ventes", x.ventes.length, "--orange"]];
-  const max = Math.max(1, ...etapes.map((e) => e[1]));
-  v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Du premier appel à la vente"),
-    h("div", { class: "entonnoir" }, etapes.map(([t, n, coul]) => h("div", { class: "etape-entonnoir" }, h("span", null, t),
-      h("span", { class: "barre" }, h("i", { style: { transform: "scaleX(" + Math.max(.01, n / max) + ")", background: "var(" + coul + ")" } })), h("b", null, fmt.format(n)))))));
-  // Le classement des appelants.
-  if (x.appelants.length) v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Appelants"),
-    h("table", { class: "tableau" }, h("thead", null, h("tr", null, h("th", { scope: "col" }, "Rang"), h("th", { scope: "col" }, "Appelant"), h("th", { scope: "col" }, "Appels"), h("th", { scope: "col" }, "Joints"), h("th", { scope: "col" }, "RDV"), h("th", { scope: "col" }, "Pour 100 appels"))),
-      h("tbody", null, x.appelants.map((a, i) => h("tr", null, h("td", null, String(i + 1)), h("th", { scope: "row" }, a.nom), h("td", null, fmt.format(a.appels)), h("td", null, fmt.format(a.joints) + " (" + taux(a.joints, a.appels) + ")"),
-        h("td", null, fmt.format(a.rdv)), h("td", null, a.appels ? fmt1.format(100 * a.rdv / a.appels) : "0")))))));
-  // Les commerciaux.
-  if (x.commerciaux.length) v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Commerciaux"),
-    h("table", { class: "tableau" }, h("thead", null, h("tr", null, h("th", { scope: "col" }, "Commercial"), h("th", { scope: "col" }, "RDV reçus"), h("th", { scope: "col" }, "À venir"), h("th", { scope: "col" }, "Faits"), h("th", { scope: "col" }, "Ventes"), h("th", { scope: "col" }, "Chiffre"))),
-      h("tbody", null, x.commerciaux.map((c) => h("tr", null, h("th", { scope: "row" }, c.c.nom), h("td", null, fmt.format(c.pris)), h("td", null, fmt.format(c.avenir)), h("td", null, fmt.format(c.faits)),
-        h("td", null, fmt.format(c.ventes) + (c.faits ? " (" + taux(c.ventes, c.faits) + ")" : "")), h("td", null, c.ca ? fmtEuros.format(c.ca) : "")))))));
-  // La qualité des rendez-vous selon les commerciaux, et ce que les objections laissent en rendez-vous.
-  const qualite = blocQualiteRdv(x.pris);
-  if (qualite) v.appendChild(qualite);
-  const objections = blocStatsObjections(x.appels, "Objections entendues");
-  if (objections) v.appendChild(objections);
-  // Les campagnes en cours.
-  const actives = etat.campagnes.filter((c) => !c.archivee);
-  if (actives.length) v.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Campagnes en cours"), h("div", { class: "groupe-liste" }, actives.map((c) => {
-    const s = statsCampagne(c);
+  // Une rangée de réglages, qui vaut pour tout ce qui suit.
+  const gerant = estGerant() && partageActif(), q = perimetreActuel();
+  const gens = gerant ? Array.from(new Set(tousLesAppels((a) => !a.importe && a.par && appelDuPerimetre(a, q)).map((a) => a.par).concat(etat.equipe.commerciaux.filter((c) => commercialDuPerimetre(c, q)).map((c) => c.nom)))).sort((a, b) => a.localeCompare(b, "fr")) : [];
+  if (pilotageUi.qui && gerant && !gens.includes(pilotageUi.qui)) gens.push(pilotageUi.qui);
+  v.appendChild(h("div", { class: "reglages-pilotage" },
+    h("div", { class: "segments", role: "group", "aria-label": "Période" }, PERIODES.map(([k, t]) => h("button", { type: "button", "data-k": "periode:" + k, "aria-pressed": String(pilotageUi.periode === k), onclick: () => { pilotageUi.periode = k; rendrePilotage(); } }, t))),
+    gens.length > 1 ? h("select", { class: "saisie select-perimetre", "data-k": "qui", "aria-label": "De qui", onchange: (e) => { pilotageUi.qui = e.target.value; rendrePilotage(); } }, h("option", { value: "", selected: !pilotageUi.qui || null }, "Toute l'équipe"),
+      gens.map((n) => h("option", { value: n, selected: n === pilotageUi.qui || null }, n))) : null,
+    h("div", { class: "fin" }, partage.espace ? h("button", { class: "btn btn-petit seulement-large", type: "button", onclick: ouvrirActivite }, icone("horloge"), "Activité") : null,
+      h("button", { class: "btn btn-petit", type: "button", disabled: (!x.appels.length && !x.pris.length) || null, "aria-label": "Exporter le pilotage", onclick: () => exporterPilotage(x) }, icone("exporter"), "Exporter"))));
+  // Le mois en cours : la projection ne dépend pas de la période choisie.
+  const mois = moisActuel(), qui = x.q && (x.perso || x.q.personne) ? x.q : null;
+  const joursPris = qui ? etat.rdvs.filter((r) => r.type === "rdv" && r.creeLe && (r.source === "phoning" || r.source === "manuel") && qui.rdv(r)).map((r) => isoLocal(new Date(r.creeLe))) : rdvsPrisLe(q);
+  const objectif = qui ? 0 : objectifDuPerimetre(q, mois), pr = projeterMois(joursPris, objectif);
+  const leMois = h("section", { class: "instant carte-mois", "aria-label": "Le mois" }, h("h3", null, "Rendez-vous pris en " + nomMois(mois) + (x.perso ? "" : x.nomPerimetre ? ", " + x.nomPerimetre : "")),
+    h("div", { class: "instant-mois" }, h("p", { class: "instant-chiffre" }, fmt.format(pr.fait)), objectif ? h("p", { class: "sur" }, "sur " + fmt.format(objectif) + " visés") : null),
+    graphMois(pr, { hauteur: 150 }), h("p", { class: "instant-phrase" }, phraseProjection(pr)),
+    !qui && peutReglerObjectifs() ? h("div", { class: "actions" }, h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirObjectifs }, objectif ? "Objectifs du mois" : "Fixer un objectif")) : null);
+  const detail = pilotageUi.periode === "jour" ? null : blocPilotage("bloc-jours", "Jour par jour", phraseJours(x, y, serie.jours), [
+    graphJours(serie.jours, [{ nom: "Appels", valeurs: serie.appels, couleur: "var(--serie-1)" }, { nom: "Rendez-vous pris", valeurs: serie.rdvs, couleur: "var(--serie-2)" }], { hauteurRangee: 108 }),
+    tableauDe("Jour par jour", ["Jour", "Appels", "Rendez-vous pris"], serie.jours.map((d, i) => [majuscule(jourTexte(d)), fmt.format(serie.appels[i]), fmt.format(serie.rdvs[i])]).reverse())]);
+  const qualite = blocQualiteRdv(x.pris), objections = blocStatsObjections(x.appels, "Objections entendues");
+  if (qualite) { qualite.id = "bloc-qualite"; qualite.classList.add("carte-pilotage"); }
+  if (objections) { objections.id = "bloc-objections"; objections.classList.add("carte-pilotage"); }
+  ajouter(v, [x.perso ? h("p", { class: "aide" }, "Vos chiffres : vos appels, les rendez-vous que vous avez pris ou reçus.") : null,
+    h("div", { class: "grille-pilotage" }, h("div", { class: "moitie" }, leMois), h("div", { class: "moitie-large colonne" }, blocChiffres(x, y, serie), blocEntonnoir(x)),
+      h("div", { class: "moitie-large colonne" }, detail, blocMarche(x), blocAppelants(x, serie.jours), qualite),
+      h("div", { class: "moitie colonne" }, blocSemaine(x), blocCommerciaux(x), blocCampagnesPilotage(q), objections))]);
+  if (cle) { const z = $$("[data-k]", v).find((w) => w.dataset.k === cle); if (z) z.focus({ preventScroll: true }); }
+  v.scrollTop = haut;
+}
+function blocCampagnesPilotage(q) {
+  const actives = etat.campagnes.filter((c) => !c.archivee && (!estGerant() || campagneDuPerimetre(c, q)));
+  if (!actives.length || pilotageUi.qui) return null;
+  return blocPilotage("bloc-campagnes", "Campagnes en cours", "", h("div", { class: "groupe-liste" }, actives.map((c) => {
+    const s = statsCampagne(c), phrase = avanceeCampagne(c, s);
     return h("button", { class: "ligne", type: "button", onclick: () => { montrerOnglet("phoning"); ouvrirCampagne(c); } },
-      h("span", { style: { display: "grid", minWidth: "0" } }, h("b", { style: { fontWeight: 600 } }, c.nom),
-        h("span", { class: "aide" }, fmt.format(s.appeles) + " appelés sur " + fmt.format(s.total) + ", " + pluriel(s.rdv, "RDV", "RDV") + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "") + ", " + fmt.format(s.file) + " dans la file")),
+      h("span", { class: "personne-texte" }, h("b", null, c.nom), h("small", null, fmt.format(s.appeles) + " appelés sur " + fmt.format(s.total) + ", " + pluriel(s.rdv, "RDV", "RDV") + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "") + ". " + phrase)),
       h("span", { class: "fin" }, icone("chevron")));
-  }))));
-  v.appendChild(blocHeures(x.appels, "Les meilleures heures pour joindre"));
-  v.appendChild(h("div", { class: "actions" }, h("button", { class: "btn", type: "button", disabled: !x.appels.length && !x.pris.length || null, onclick: () => exporterPilotage(x) }, icone("exporter"), "Exporter le pilotage"),
-    partage.espace ? h("button", { class: "btn", type: "button", onclick: ouvrirActivite }, icone("horloge"), "Activité de l'équipe") : null));
+  })));
 }
 function exporterPilotage(x) {
   const nomPeriode = PERIODES.find((p) => p[0] === pilotageUi.periode)[1];

@@ -16,21 +16,6 @@ const DEPARTEMENTS = { "01": "Ain", "02": "Aisne", "03": "Allier", "04": "Alpes-
   "971": "Guadeloupe", "972": "Martinique", "973": "Guyane", "974": "La Réunion", "976": "Mayotte" };
 function nomDepartement(code) { return DEPARTEMENTS[code] ? DEPARTEMENTS[code] + " (" + code + ")" : code; }
 
-/* ---------- Les conseils qu'on peut fermer ---------- */
-// Un conseil fermé ne revient pas sur cet appareil.
-let aidesFermees = new Set();
-stock.lire("aides-fermees").then((l) => { if (Array.isArray(l)) aidesFermees = new Set(l); }).catch(() => {});
-function aideFermable(cle, el) {
-  if (aidesFermees.has(cle)) return null;
-  el.classList.add("aide-fermable");
-  el.appendChild(h("button", { class: "btn btn-rond btn-texte fermer-aide", type: "button", "aria-label": "Ne plus afficher ce conseil", onclick: () => {
-    aidesFermees.add(cle);
-    stock.ecrire("aides-fermees", Array.from(aidesFermees));
-    anim.sortie(el, { y: -4 }).then(() => el.remove());
-  } }, icone("croix")));
-  return el;
-}
-
 /* ---------- L'attribution d'un prospect à un membre ---------- */
 function responsableDe(p) { return etatDe(p).responsable || ""; }
 function nomResponsable(id) { if (!id) return ""; const m = membreDe(id); return m ? m.nom : "Ancien membre"; }
@@ -65,7 +50,7 @@ const COLONNES_TABLEAU = [
   { k: "creation", t: "Créée le", v: (p) => (p.creation ? dateTexte(p.creation) : ""), tri: (p) => p.creation || "" },
   { k: "tel", t: "Téléphone", v: (p) => p.tel || "", tri: (p) => (p.tel ? 0 : 1) },
   { k: "statut", t: "Statut", v: (p) => statutDe(etatDe(p).statut).nom, tri: (p) => STATUTS.findIndex((s) => s.code === (etatDe(p).statut || "")), rendu: (p) => (etatDe(p).statut ? pastilleStatut(etatDe(p).statut) : h("span", { class: "aide" }, "À appeler")) },
-  { k: "priorite", t: "Priorité", v: (p) => String(p.score), tri: (p) => -p.score, rendu: (p) => barresPriorite(p) },
+  { k: "priorite", t: "Priorité", v: (p) => String(p.score), tri: (p) => -p.score, rendu: (p) => notePriorite(p, 28) },
   { k: "responsable", t: "Attribué à", v: (p) => nomResponsable(responsableDe(p)), tri: (p) => normaliser(nomResponsable(responsableDe(p)) || "~"), equipe: true },
   { k: "dernier", t: "Dernier appel", v: (p) => { const a = dernierAppel(p); return a ? dateTexte(a.le.slice(0, 10)) + (a.par ? ", " + a.par : "") : ""; }, tri: (p) => { const a = dernierAppel(p); return a ? "~" + (9e15 - Date.parse(a.le)) : "~~"; } },
   { k: "campagne", t: "Campagne", v: (p) => { const c = campagneDuProspect(p); return c ? c.nom : ""; } },
@@ -150,6 +135,7 @@ function dessinerTableau(ouverture) {
       l.forEach((p) => changerEtat(p, { statut: v }));
       toast(pluriel(l.length, "prospect", "prospects") + " : " + statutDe(v).nom + ".");
     } }, h("option", { value: "-" }, "Changer le statut…"), STATUTS.map((s) => h("option", { value: s.code }, s.nom))));
+    actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: () => completerLot(listeChoisie()).then(() => dessinerTableau()) }, icone("fiche"), "Compléter avec l'annuaire"));
     actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: () => exporterSelection(listeChoisie(), "selection") }, icone("exporter"), "Exporter"));
     actions.push(h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => { choisis.clear(); dessinerTableau(); } }, "Tout décocher"));
   }
@@ -274,15 +260,14 @@ function supprimerVue(v) {
   recalculer("vues");
 }
 function peutModifierVue(v) { return v.portee === "moi" ? !partageActif() || !v.par || v.par === monId() : gereEquipe(v.portee === "bu" ? null : v.equipe || null); }
-// Les vues en tête de la liste des prospects : un geste pour revenir à une sélection.
-function blocVues() {
+// Les vues dans la rangée des filtres rapides : un geste pour revenir à une sélection. Enregistrer se propose quand il y a
+// quelque chose à garder : un filtre ou une zone.
+function pucesVues(aGarder) {
   const l = vuesVisibles();
-  return h("div", { class: "vues-enregistrees" },
-    h("div", { class: "puces", role: "group", "aria-label": "Vues enregistrées" },
-      l.slice(0, 8).map((v) => h("button", { class: "puce", type: "button", "data-k": "vue:" + v.id, title: v.portee === "moi" ? "Votre vue" : v.portee === "bu" ? "Vue de toute la BU" : "Vue de l'équipe « " + nomEquipe(v.equipe) + " »", onclick: () => appliquerVue(v) },
-        v.portee === "moi" ? null : icone("groupe"), v.nom)),
-      h("button", { class: "puce", type: "button", "data-k": "vue-enregistrer", onclick: enregistrerVue }, icone("plus"), l.length ? "Enregistrer" : "Enregistrer cette vue"),
-      l.length ? h("button", { class: "puce", type: "button", onclick: ouvrirVues }, "Gérer") : null));
+  return [l.slice(0, 8).map((v) => h("button", { class: "puce", type: "button", "data-k": "vue:" + v.id, title: v.portee === "moi" ? "Votre vue" : v.portee === "bu" ? "Vue de toute la BU" : "Vue de l'équipe « " + nomEquipe(v.equipe) + " »", onclick: () => appliquerVue(v) },
+    icone(v.portee === "moi" ? "etoile" : "groupe"), v.nom)),
+  aGarder ? h("button", { class: "puce", type: "button", "data-k": "vue-enregistrer", onclick: enregistrerVue }, icone("plus"), "Enregistrer cette vue") : null,
+  l.length ? h("button", { class: "puce", type: "button", "data-k": "vues-gerer", onclick: ouvrirVues }, "Gérer les vues") : null];
 }
 function ouvrirVues() {
   ouvrirSousVue((el) => {

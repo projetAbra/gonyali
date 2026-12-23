@@ -135,11 +135,11 @@ def main():
         # Le choix d'une agence : sa sélection, son contour.
         groupe.get_by_role("button", name=re.compile(r"^Agence Caen")).click()
         compteur(a, 8)
-        expect(vpa.get_by_label("Périmètre")).to_have_value("e:" + equ["Agence Caen"])
+        expect(a.locator("#tete-perimetre").get_by_label("Périmètre")).to_have_value("e:" + equ["Agence Caen"])
         expect(bloc).to_contain_text(texte("« Agence Caen » : 1 h de route autour de Caen."))
         expect(bloc.get_by_role("button", name="Modifier le périmètre")).to_be_visible()
         expect(a.locator(".leaflet-perimetres-pane path")).to_have_count(1)
-        vpa.get_by_label("Périmètre").select_option("bu")
+        a.locator("#tete-perimetre").get_by_label("Périmètre").select_option("bu")
         compteur(a, 68)
         print("Agence Cherbourg : la Manche ; chaque agence a sa sélection.")
 
@@ -151,7 +151,7 @@ def main():
         compteur(b, 8)
         blocb = b.locator("#v-prospects .perimetre-bloc")
         expect(blocb).to_contain_text(texte("Votre équipe, « Agence Caen » : 1 h de route autour de Caen."))
-        expect(b.locator("#v-prospects").get_by_label("Périmètre")).to_have_count(0)
+        expect(b.locator("#tete-perimetre").get_by_label("Périmètre")).to_have_count(0)
         expect(blocb.get_by_role("button", name="Modifier le périmètre")).to_have_count(0)
         # 6 bis. Un appareil resté sur une version qui ne lisait pas les périmètres : à la mise à jour, il reprend l'espace
         # depuis le début une fois, et retrouve le périmètre que son ancienne version avait laissé passer.

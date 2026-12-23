@@ -520,6 +520,14 @@ def creer_espace(page, url, nom_espace="Équipe essai"):
     expect(dlg).to_be_hidden()
     dlg.evaluate("(d) => d.replaceChildren()")   # la fenêtre fermée garde ses anciens champs, cachés : ils gêneraient les recherches
     envoye(page)
+    aller_aux_prospects(page)
+
+
+def aller_aux_prospects(page):
+    """L'outil s'ouvre sur la page du jour : les scénarios partent de la liste des prospects."""
+    expect(page.locator("#o-aujourdhui")).to_have_attribute("aria-selected", "true")
+    page.locator("#o-prospects").click()
+    expect(page.locator("#v-prospects .grand-chiffre")).to_be_visible()
 
 
 def envoye(page):
@@ -588,6 +596,7 @@ def main():
         dlgb.get_by_label("Mot de passe").fill("motdepasse-2")
         dlgb.locator(".actions .btn-plein").click()
         expect(b.locator("#app")).to_be_visible(timeout=15000)
+        aller_aux_prospects(b)
         expect(b.locator("#compteur")).to_have_count(1)
         # Le grand chiffre est un compteur à rouleaux : sa valeur se lit dans son aria-label.
         b.wait_for_function("() => { const r = document.querySelector('#v-prospects .grand-chiffre [aria-label]'); return r && r.getAttribute('aria-label') === '68'; }", timeout=15000)
@@ -652,7 +661,7 @@ def main():
         b.locator("#v-prospects .rang", has_text=sans).first.click()
         svb = b.locator("#sous-vue")
         lien = svb.get_by_role("link", name="Google").first
-        assert "google.com/search?q=" in lien.get_attribute("href") and "ESSAI" in urllib.parse.unquote(lien.get_attribute("href")), lien.get_attribute("href")
+        assert "google.com/search?q=" in lien.get_attribute("href") and "ESSAI" in urllib.parse.unquote(lien.get_attribute("href")).upper(), lien.get_attribute("href")
         pj = svb.get_by_role("link", name="Pages Jaunes").get_attribute("href")
         assert pj.startswith("https://www.pagesjaunes.fr/annuaire/chercherlespros?quoiqui=") and "ou=Cherbourg" in pj, pj
         saisie = svb.get_by_label("Numéro trouvé")
@@ -688,7 +697,7 @@ def main():
         a.locator("#o-pilotage").click()
         vpil = a.locator("#v-pilotage")
         expect(vpil.locator(".tuiles")).to_contain_text("appels")
-        expect(vpil.locator(".tableau").first).to_contain_text("Inès")
+        expect(vpil.locator("#bloc-appelants")).to_contain_text("Inès")
         with a.expect_download() as d:
             vpil.get_by_role("button", name="Exporter le pilotage").click()
         wb = base.lire_xlsx(d.value.path())
@@ -709,11 +718,11 @@ def main():
         dlg.get_by_role("button", name="Enregistrer le rendez-vous").click()
         a.locator(".toast", has_text="Rendez-vous le").get_by_role("button", name="Copier pour le CRM").click()
         texte = a.evaluate("navigator.clipboard.readText()")
-        assert "Entreprise : SOCIETE ESSAI" in texte and "SIRET : " in texte and "Commercial : Camille" in texte and "Pris par : Serhat" in texte, texte
+        assert "ENTREPRISE : SOCIETE ESSAI" in texte.upper() and "SIRET : " in texte and "Commercial : Camille" in texte and "Pris par : Serhat" in texte, texte
         appels_a.get_by_role("button", name="Quitter").click()
         a.locator("#o-agenda").click()
         va = a.locator("#v-agenda")
-        expect(va.locator(".alerte", has_text="à saisir")).to_be_visible()
+        expect(va.locator('[data-k="tache:saisir"]')).to_contain_text("À saisir dans le CRM")
         print("Copie pour le CRM : OK.")
 
         # 12. L'agenda Outlook de Camille (fichier .ics) : le rendez-vous est reconnu (saisi dans le CRM), le reste arrive.
@@ -722,7 +731,7 @@ def main():
         a.locator("#f-import").set_input_files(str(chemin_ics))
         dlg.get_by_role("button", name="Camille").click()
         expect(a.get_by_text(re.compile(r"Agenda Outlook de Camille\s:\s.*1 rendez-vous reconnu"))).to_be_visible(timeout=10000)
-        expect(va.locator(".alerte", has_text="à saisir")).to_have_count(0)
+        expect(va.locator('[data-k="tache:saisir"]')).to_have_count(0)
         rdvs = a.evaluate("JSON.parse(JSON.stringify(Array.from(document.querySelectorAll('#v-agenda .frise li')).map((li) => li.innerText)))")
         assert any("Visite client Dupont" in t for t in rdvs), rdvs
         expect(va).to_contain_text(re.compile(r"Réunion d.équipe"))
@@ -851,7 +860,7 @@ def main():
         vph = b.locator("#v-phoning")
         expect(vph.get_by_role("button", name=re.compile(r"Appeler ma sélection"))).to_be_visible()
         expect(vph.get_by_role("button", name="Nouvelle campagne")).to_have_count(0)
-        expect(vph).to_contain_text(re.compile(r"lancées par l.encadrement"))
+        expect(vph).to_contain_text("Vos appels du jour")
         b.locator("#o-pilotage").click()
         expect(b.locator("#v-pilotage")).to_contain_text("Vos chiffres")
         a.locator("#b-equipe").click()

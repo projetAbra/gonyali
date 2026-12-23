@@ -126,7 +126,7 @@ def main():
 
         # 6. Inès copie son rendez-vous avec ce modèle, sans pouvoir le changer.
         b.locator("#o-agenda").click()
-        b.locator("#v-agenda").get_by_role("button", name="Les voir").first.click()
+        b.locator('#v-agenda [data-k="tache:saisir"]').click()
         svb = b.locator("#sous-vue")
         for _ in range(40):
             svb.get_by_role("button", name="Copier pour le CRM").first.click()
@@ -145,7 +145,7 @@ def main():
 
         # 7. Le retour du commercial : le rendez-vous était-il bien qualifié ?
         a.locator("#o-agenda").click()
-        a.locator("#v-agenda").get_by_role("button", name="Les voir").first.click()
+        a.locator('#v-agenda [data-k="tache:saisir"]').click()
         sva.locator(".lien-rdv").first.click()
         expect(sva.get_by_role("heading", name="Passation au commercial")).to_be_visible()
         expect(sva.get_by_label("Besoin exprimé")).to_have_value("Fibre pour la boutique")

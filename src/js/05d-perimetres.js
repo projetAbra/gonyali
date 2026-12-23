@@ -225,8 +225,9 @@ function blocPerimetre() {
   if (f.horsPerimetre) texte = "Les prospects qu'aucun périmètre d'équipe ne couvre.";
   else if (!eqs) {
     if (!gerant) return null;
-    texte = avec.length ? "Toute la BU : chaque équipe a sa sélection, dans son périmètre." : "Toute la BU. Donnez un périmètre à chaque agence : la sélection de son équipe le suivra.";
-    if (!avec.length && (n === "bu" || n === "region")) actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirOrganisation() }, icone("groupe"), "Organisation"));
+    // Des agences sans périmètre : la page du jour le signale, avec le geste pour le régler.
+    if (!avec.length) return null;
+    texte = "Toute la BU : chaque équipe a sa sélection, dans son périmètre.";
   } else if (eqs.length === 1) {
     const t = territoireDe(eqs[0]), nom = nomEquipe(eqs[0]);
     if (!t && !gerant) return null;
@@ -252,7 +253,7 @@ function blocPerimetre() {
     repartition = h("div", { class: "puces", role: "group", "aria-label": "La sélection par équipe" }, puces);
   }
   if (f.horsPerimetre) actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.horsPerimetre = false; listeMax = 50; recalculer(); } }, "Revenir aux périmètres"));
-  return h("div", { class: "perimetre-bloc" }, gerant ? selecteurPerimetre() : null, h("p", null, texte), repartition,
+  return h("div", { class: "perimetre-bloc" }, h("p", null, texte), repartition,
     actions.length ? h("div", { class: "actions", style: { justifyContent: "flex-start" } }, actions) : null);
 }
 

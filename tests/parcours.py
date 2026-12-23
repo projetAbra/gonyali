@@ -145,9 +145,9 @@ def telecharger(page, action):
     return lire_xlsx(d.value.path()), d.value.suggested_filename
 
 
-def bouton_actions(zone, texte):
-    """Un bouton d'une rangée d'actions (et pas un bouton du même nom ailleurs dans la vue)."""
-    return zone.locator("div.actions > button", has_text=texte)
+def bouton_actions(zone, nom):
+    """Un bouton des actions, par son nom accessible : certains ne montrent qu'une icône."""
+    return zone.locator("div.actions").get_by_role("button", name=nom, exact=True)
 
 
 def parcours(page, url, suffixe, mobile):
@@ -321,7 +321,9 @@ def parcours(page, url, suffixe, mobile):
     va.get_by_role("button", name=re.compile(r"^Hugo")).click()
     deplier(page, mobile)
     expect(va.locator(".frise li.rdv")).to_have_count(3)
-    expect(va.locator(".frise")).to_contain_text("SOCIETE ESSAI 04")
+    # Les registres écrivent en capitales, l'écran comme on l'écrirait : le nom, et l'adresse.
+    expect(va.locator(".frise")).to_contain_text("Societe Essai 04")
+    expect(va.locator(".frise")).to_contain_text("5 rue des Essais")
     expect(va.locator(".frise")).to_contain_text("Cabinet Exemple Port")
     expect(va.locator(".frise")).not_to_contain_text("Pas encore placé")
     page.wait_for_timeout(1200)
@@ -356,7 +358,7 @@ def parcours(page, url, suffixe, mobile):
     dans_selection = {q["nom"] for q in avec_tel}
     attendus = {"SOCIETE ESSAI 07", "SOCIETE ESSAI 04", "SOCIETE ESSAI 10"} & dans_selection
     rdv = [l for l in lignes if l[statut] == "RDV pris"]
-    assert any(nom_rdv in (l[ent], l[ens]) for l in rdv), (nom_rdv, rdv)
+    assert any(nom_rdv.lower() in ((l[ent] or "").lower(), (l[ens] or "").lower()) for l in rdv), (nom_rdv, rdv)   # à l'écran, les noms ne sont plus en capitales
     assert attendus <= {l[ent] for l in rdv}, (attendus, [l[ent] for l in rdv])
     note = [l for l in lignes if l[entete.index("Note")] == "Rappeler le gérant après 14 h"]
     assert len(note) == 1 and note[0][statut] == "Pas joignable", note
@@ -380,7 +382,7 @@ def parcours(page, url, suffixe, mobile):
     expect(page.locator("#palette")).to_be_visible()
     page.keyboard.type("ESSAI 07")
     page.keyboard.press("Enter")
-    expect(sv.locator("h2")).to_contain_text("ESSAI 07")
+    expect(sv.locator("h2")).to_contain_text("ESSAI 07", ignore_case=True)
     sv.get_by_role("button", name="Retour").click()
 
     # Rechargée, la page retrouve tout : la campagne, l'agenda.

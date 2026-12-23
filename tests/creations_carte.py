@@ -127,7 +127,7 @@ def essai(page, url, mobile, site):
     lignes = sv.locator(".rang-creation")
     expect(lignes.first).to_be_visible()
     expect(lignes.first.locator(".etincelle-legende")).to_have_count(1)   # les nouvelles en tête
-    expect(lignes.first).to_contain_text("BOUTIQUE NEUVE")
+    expect(lignes.first).to_contain_text("Boutique Neuve")
     expect(lignes.first).to_contain_text(re.compile(r"il y a \d+ jours?"))
 
     # Seulement les nouvelles.
@@ -164,7 +164,7 @@ def essai(page, url, mobile, site):
     page.mouse.click(px["premier"][0] + 1, px["premier"][1] + 6)
     expect(sv.get_by_text(re.compile(r"Nouvelle\s:\sarrivée avec la mise à jour"))).to_be_visible(timeout=5000)
     nom = sv.locator("h2").inner_text()
-    assert "BOUTIQUE NEUVE" in nom, nom
+    assert "Boutique Neuve" in nom, nom
     expect(sv.locator("dl.infos")).to_contain_text("Commerce d")
     expect(sv.get_by_role("link", name="Pages Jaunes")).to_have_attribute("href", re.compile("pagesjaunes.fr"))
     base.deplier(page, mobile)

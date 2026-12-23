@@ -100,11 +100,39 @@ function exclu(p) {
   if (p.siren && x.sirens.includes(p.siren)) return true;
   return x.noms.includes(normaliser(p.nom) + "|" + (p.cp || "")) || x.noms.includes(normaliser(p.nom) + "|");
 }
-function nomAffiche(p) { return p.enseigne && normaliser(p.enseigne) !== normaliser(p.nom) ? p.enseigne : p.nom; }
+// Les registres écrivent tout en capitales : à l'écran, un nom se lit mieux comme on l'écrirait. Les sigles gardent leurs capitales.
+const SIGLES = new Set(["SAS", "SASU", "SARL", "EURL", "SCI", "SA", "SNC", "SELARL", "SELAS", "SELASU", "EI", "EIRL", "GAEC", "EARL", "SCEA", "SCM", "SCP", "GIE", "BTP", "TP", "VTC", "ZA", "ZI", "II", "III", "IV", "IT", "RH", "DJ", "TV"]);
+const PETITS_MOTS = new Set(["de", "du", "des", "la", "le", "les", "et", "a", "à", "au", "aux", "en", "sur", "sous", "chez", "pour", "par", "un", "une", "ou"]);
+function nomLisible(t) {
+  t = String(t || "").trim();
+  if (t.length < 4 || t !== t.toLocaleUpperCase("fr") || !/[A-ZÀ-Ý]{4}/.test(t)) return t;
+  let premier = true;
+  return t.replace(/[A-ZÀ-ÝŒÆ0-9]+/g, (m, i) => {
+    const debut = premier, bas = m.toLocaleLowerCase("fr");
+    premier = false;
+    if (SIGLES.has(m) || /\d/.test(m) || (m.length <= 4 && !/[AEIOUYÀ-Ý]/.test(m) && m.length > 1)) return m;
+    // « L'ATELIER », « D'ARGENT » : l'article élidé en minuscule, sauf en tête.
+    if (m.length === 1) return /^['’]/.test(t.slice(i + 1)) && !debut ? bas : m;
+    if (!debut && PETITS_MOTS.has(bas)) return bas;
+    return m.charAt(0) + bas.slice(1);
+  });
+}
+// Une adresse, elle aussi telle qu'on l'écrirait : « 5 rue des Essais », pas « 5 RUE DES ESSAIS ».
+const VOIES = /(^|\d\s*(?:bis|ter|quater|[a-d])?,?\s+)(Rue|Avenue|Boulevard|Place|Chemin|Route|Impasse|All[ée]e|Quai|Square|Cours|Passage|Sentier|R[ée]sidence|Lotissement|Zone|Parc|Villa|Hameau|Promenade|Esplanade|Faubourg|Sente|Ruelle)(?=\s)/gi;
+function adresseLisible(t) { t = String(t || ""); const l = nomLisible(t); return l === t ? t : l.replace(VOIES, (m, avant, voie) => avant.replace(/bis|ter|quater/i, (x) => x.toLowerCase()) + voie.toLocaleLowerCase("fr")); }
+function adresseDe(x) { return adresseLisible(x.adresse) || [x.cp, nomLisible(x.ville)].filter(Boolean).join(" "); }
+// Le titre d'un rendez-vous, tel qu'on l'écrirait : les exports et la copie pour le CRM gardent le nom du registre.
+function titreRdv(r) { return nomLisible(r.titre) || "Rendez-vous"; }
+function nomAffiche(p) {
+  const brut = p.enseigne && normaliser(p.enseigne) !== normaliser(p.nom) ? p.enseigne : p.nom;
+  if (p._brut !== brut) { p._brut = brut; p._lisible = nomLisible(brut); }
+  return p._lisible;
+}
 
 // Ce qui se calcule une fois par entreprise : secteur, département, commune, âge, priorité et ses raisons.
 function enrichir(p) {
   p.section = sectionDe(p.naf);
+  p.famille = familleDe(p.naf);
   p.effectifG = groupeEffectif(p.effectif);
   p.dep = departementDe(p);
   p.cleCommune = p.insee || (p.cp + "|" + normaliser(p.ville));
@@ -138,7 +166,10 @@ function noter(p) {
   else if (p.mail || p.site) { s += 5; r.push("un mail ou un site connu"); }
   if (p.prioritaire) { s += 15; r.push("une commune prioritaire"); }
   if (/ecarte d.habitude|deja suivie|deja transmise|ne veut plus/.test(sg)) { s -= 25; r.push("un profil écarté d'habitude, ou déjà pris"); }
+  if (numeroDouteux(p)) { s -= 25; r.push("un numéro qui ne répond jamais, à corriger"); }
   p.score = Math.max(0, Math.min(100, s));
+  // Les règles donnent la note de départ ; les appels de l'équipe la corrigent dès qu'il y en a assez (05e-intelligence.js).
+  appliquerApprentissage(p);
   p.niveau = p.score >= 50 ? "haute" : p.score >= 30 ? "moyenne" : "basse";
   p.raisons = r;
 }
@@ -199,7 +230,11 @@ function trier(l) {
   else if (t === "creation") l.sort((a, b) => (b.creation || "").localeCompare(a.creation || ""));
   else if (t === "nom") l.sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
   else if (t === "ville") l.sort((a, b) => (a.ville || "").localeCompare(b.ville || "", "fr") || b.score - a.score);
-  else l.sort((a, b) => b.score - a.score || (b.creation || "").localeCompare(a.creation || ""));
+  // Par priorité : ce qu'il reste à prospecter d'abord ; les rendez-vous pris, les refus et les clients ensuite.
+  else {
+    const fini = new Map(l.map((p) => [p, ISSUES_FINALES.includes(etatDe(p).statut) ? 1 : 0]));
+    l.sort((a, b) => fini.get(a) - fini.get(b) || b.score - a.score || (b.creation || "").localeCompare(a.creation || ""));
+  }
   return l;
 }
 
@@ -235,6 +270,8 @@ function noterAppel(p, issue, ctx) {
   if (ctx.note !== undefined) champs.note = ctx.note;
   partageNoterAppel(p.id, a);
   changerEtat(p, champs);
+  noter(p);
+  actualiserAnalyseBientot();
   return () => {
     partageNoterAppel(p.id, a, true);
     const retour = { statut: avant.statut || "", rappel: avant.rappel || "", rappelHeure: avant.rappelHeure || "", appels: (etatDe(p).appels || []).filter((x) => x.id !== a.id) };
@@ -283,8 +320,8 @@ function statsCampagne(c, appelant) {
   s.file = fileAppels(c, appelant).length;
   return s;
 }
-// La file d'appel : les rappels dus d'abord, puis les jamais appelés (les mieux notés d'abord), puis les relances
-// des injoignables (moins de trois essais, pas deux fois le même jour).
+// La file d'appel : les rappels dus d'abord, puis les jamais appelés (les mieux notés, et ceux que l'heure favorise), puis
+// les relances des injoignables (moins de trois essais, pas deux fois le même jour).
 function fileAppels(c, appelant) {
   const auj = aujourdhui();
   const rappels = [], neufs = [], relances = [];
@@ -294,14 +331,17 @@ function fileAppels(c, appelant) {
     const e = etat.etats[id] || {};
     if (ISSUES_FINALES.includes(e.statut) || verrouDe(id)) continue;
     if (e.statut === "rappeler") { if (rappelDu(e)) rappels.push(p); continue; }
-    const a = appelsDans(e, c);
-    if (!a.length) { neufs.push(p); continue; }
+    const a = appelsDans(e, c), tout = e.appels || [], dernier = tout[tout.length - 1];
+    // Appelé sans réponse aujourd'hui, depuis sa fiche ou une autre campagne : on laisse passer la journée.
+    if (!a.length) { if (!dernier || dernier.issue !== "injoignable" || !dernier.le || isoLocal(new Date(dernier.le)) < auj) neufs.push(p); continue; }
     const der = a[a.length - 1];
     if (der.issue === "injoignable" && a.length < 3 && isoLocal(new Date(der.le)) < auj) relances.push(p);
   }
   rappels.sort((x, y) => ((etatDe(x).rappel || "") + (etatDe(x).rappelHeure || "")).localeCompare((etatDe(y).rappel || "") + (etatDe(y).rappelHeure || "")) || y.score - x.score);
-  neufs.sort((x, y) => y.score - x.score);
-  relances.sort((x, y) => appelsDans(etatDe(x), c).length - appelsDans(etatDe(y), c).length || y.score - x.score);
+  // Les meilleurs d'abord, et à note proche ceux qui répondent le mieux à cette heure-ci.
+  const heure = new Date(), interet = new Map(), vaut = (p) => { let v = interet.get(p); if (v === undefined) interet.set(p, v = p.score * interetMaintenant(p, analyse(), heure)); return v; };
+  neufs.sort((x, y) => vaut(y) - vaut(x) || y.score - x.score);
+  relances.sort((x, y) => appelsDans(etatDe(x), c).length - appelsDans(etatDe(y), c).length || vaut(y) - vaut(x));
   return rappels.concat(neufs, relances);
 }
 // Répartir une liste entre des appelants : par secteur géographique, à part égale de bons prospects, ou en liste partagée.
@@ -519,6 +559,7 @@ async function chargerTout() {
   if (!Array.isArray(l) || !l.length) return etat.rdvs.length > 0;
   etat.prospects = l; etat.parId = new Map(l.map((p) => [p.id, p]));
   etat.prospects.forEach(enrichir);
+  refaireAnalyse(true);
   marquerPrioritaires();
   return true;
 }

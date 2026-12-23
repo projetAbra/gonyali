@@ -95,7 +95,10 @@ const ICONES = {
   sauvegarde: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
   cloche: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0",
   boussole: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",
-  verrou: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"
+  verrou: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
+  hexagone: "M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6zM12 8.2l3.3 1.9v3.8L12 15.8l-3.3-1.9v-3.8z",
+  viser: "M12 21v-3M12 6V3M3 12h3M18 12h3M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Zm0-5h.01",
+  soleil: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM12 3v1.8M12 19.2V21M3 12h1.8M19.2 12H21M5.6 5.6l1.3 1.3M17.1 17.1l1.3 1.3M5.6 18.4l1.3-1.3M17.1 6.9l1.3-1.3"
 };
 function icone(nom) {
   const s = h("svg:svg", { class: "ic", viewBox: "0 0 24 24", "aria-hidden": "true" });

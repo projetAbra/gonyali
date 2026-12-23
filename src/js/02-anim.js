@@ -40,10 +40,10 @@ const anim = {
   // Le pouce du sélecteur glisse sous le segment choisi (segmented-thumb : 8 images, sortie douce).
   pouce(pouce, bouton, instantane) {
     if (!pouce || !bouton) return;
-    const x = bouton.offsetLeft, w = bouton.offsetWidth;
-    pouce.style.width = w + "px";
-    if (!G || instantane || REDUIT) { if (G) G.set(pouce, { x: x }); else pouce.style.transform = "translateX(" + x + "px)"; return; }
-    G.to(pouce, { x: x, duration: f(8), ease: EASE_OUT });
+    const x = bouton.offsetLeft, y = bouton.offsetTop;
+    pouce.style.width = bouton.offsetWidth + "px"; pouce.style.height = bouton.offsetHeight + "px";
+    if (!G || instantane || REDUIT) { if (G) G.set(pouce, { x, y }); else pouce.style.transform = "translate(" + x + "px, " + y + "px)"; return; }
+    G.to(pouce, { x, y, duration: f(8), ease: EASE_OUT });
   },
   // Un compteur à rouleaux : chaque chiffre est une colonne 0 à 9 qui glisse (transform seulement).
   compteur(el, valeur) {

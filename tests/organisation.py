@@ -32,6 +32,7 @@ def se_connecter(page, url, email, mdp):
     dlg.get_by_label("Mot de passe").fill(mdp)
     dlg.locator(".actions .btn-plein").click()
     expect(page.locator("#app")).to_be_visible(timeout=15000)
+    eq.aller_aux_prospects(page)
     page.wait_for_function("() => document.querySelector('#b-equipe').dataset.etat === 'ok'", timeout=15000)
 
 
@@ -101,7 +102,7 @@ def main():
         se_connecter(c, url, mail_m, "motdepasse-marc")
         c.locator("#o-phoning").click()
         vpc = c.locator("#v-phoning")
-        expect(vpc.get_by_label("Périmètre")).to_have_count(0)
+        expect(c.locator("#tete-perimetre").get_by_label("Périmètre")).to_have_count(0)
         c.locator("#o-prospects").click()
         c.locator("#v-prospects").get_by_role("button", name="Avec téléphone").click()
         c.locator("#v-prospects").get_by_role("button", name="Lancer une campagne").click()
@@ -139,7 +140,7 @@ def main():
         se_connecter(b, url, mail_r, "motdepasse-rodolph")
         b.locator("#o-phoning").click()
         vpb = b.locator("#v-phoning")
-        options = vpb.get_by_label("Périmètre").locator("option").all_inner_texts()
+        options = b.locator("#tete-perimetre").get_by_label("Périmètre").locator("option").all_inner_texts()
         assert "Bretagne" in options and "TMK Rennes" in options and not any("Normandie" in o or "Caen" in o for o in options), options
         expect(vpb.locator(".campagne", has_text="Campagne TMK")).to_be_visible(timeout=10000)
         b.locator("#b-menu").click()
@@ -207,12 +208,12 @@ def main():
         a.locator("#o-phoning").click()
         vpa = a.locator("#v-phoning")
         expect(vpa.locator(".campagne", has_text="Campagne TMK")).to_be_visible(timeout=10000)
-        vpa.get_by_label("Périmètre").select_option("r:" + reg["Normandie"])
+        a.locator("#tete-perimetre").get_by_label("Périmètre").select_option("r:" + reg["Normandie"])
         expect(vpa.locator(".campagne", has_text="Campagne TMK")).to_have_count(0)
-        vpa.get_by_label("Périmètre").select_option("bu")
+        a.locator("#tete-perimetre").get_by_label("Périmètre").select_option("bu")
         expect(vpa.locator(".campagne", has_text="Campagne TMK")).to_be_visible()
         a.locator("#o-pilotage").click()
-        expect(a.locator("#v-pilotage").get_by_label("Périmètre")).to_be_visible()
+        expect(a.locator("#tete-perimetre").get_by_label("Périmètre")).to_be_visible()
         b.locator("#b-menu").click()
         b.get_by_role("menuitem", name=re.compile(r"Organisation")).click()
         expect(svb.locator(".carte-equipe", has=svb.page.get_by_role("heading", name="Agence Caen", exact=True))).to_contain_text("David", timeout=15000)
@@ -236,9 +237,9 @@ def main():
         expect(sva.locator(".carte-equipe", has=a.get_by_role("heading", name="TMK Rennes", exact=True))).to_contain_text(re.compile(r"managers\s?: Marc et Serhat|managers\s?: Serhat et Marc"))
         sva.get_by_role("button", name="Retour").click()
         a.locator("#o-phoning").click()
-        options = vpa.get_by_label("Périmètre").locator("option").all_inner_texts()
+        options = a.locator("#tete-perimetre").get_by_label("Périmètre").locator("option").all_inner_texts()
         assert "Mes équipes" in options, options
-        vpa.get_by_label("Périmètre").select_option("e:*")
+        a.locator("#tete-perimetre").get_by_label("Périmètre").select_option("e:*")
         expect(vpa.locator(".campagne", has_text="Campagne TMK")).to_be_visible()
         print("Missions cumulées : directeur BU, directeur régional de Normandie, manager de deux équipes.")
 
@@ -256,8 +257,8 @@ def main():
         assert faux.membre(esp, uid_m)["equipes_gerees"] == [brest], faux.membre(esp, uid_m)
         c.locator("#sous-vue").get_by_role("button", name="Retour").click() if c.locator("#sous-vue").is_visible() else None
         c.locator("#o-phoning").click()
-        expect(vpc.get_by_label("Périmètre")).to_be_visible(timeout=70000)
-        options = vpc.get_by_label("Périmètre").locator("option").all_inner_texts()
+        expect(c.locator("#tete-perimetre").get_by_label("Périmètre")).to_be_visible(timeout=70000)
+        options = c.locator("#tete-perimetre").get_by_label("Périmètre").locator("option").all_inner_texts()
         assert options[0] == "Mes équipes" and "TMK Brest" in options and "TMK Rennes" in options and not any("Caen" in o for o in options), options
         assert not faux.refus_encadrement, faux.refus_encadrement
         print("Manager de deux équipes : Marc voit ses deux équipes, ensemble ou chacune.")

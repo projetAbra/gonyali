@@ -1,18 +1,20 @@
-/* Le panneau : les trois espaces (Prospects, Phoning, Agenda), les sous-vues, et l'espace Prospects :
-   la sélection, ses filtres, sa liste, la fiche d'une entreprise, la zone et la recherche sur la carte. */
+/* Les espaces (Aujourd'hui, Prospects, Phoning, Agenda, Pilotage), leur rail, la tête du panneau et les sous-vues ; puis
+   l'espace Prospects : la sélection, ses filtres, sa liste, la fiche d'une entreprise, la zone et la recherche sur la carte. */
 
-const ONGLETS = [["prospects", "Prospects", "position"], ["phoning", "Phoning", "telephone"], ["agenda", "Agenda", "calendrier"], ["pilotage", "Pilotage", "graphique"]];
-let ongletActuel = "prospects";
+const ONGLETS = [["aujourdhui", "Aujourd'hui", "soleil"], ["prospects", "Prospects", "position"], ["phoning", "Phoning", "telephone"], ["agenda", "Agenda", "calendrier"], ["pilotage", "Pilotage", "graphique"]];
+let ongletActuel = "aujourdhui";
 
 function preparerOnglets() {
   ONGLETS.forEach(([id, nom, ic]) => {
     const b = $("#o-" + id);
-    ajouter(b, [icone(ic), h("span", null, nom)]);
+    ajouter(b, [icone(ic), h("span", null, nom), h("span", { class: "badge-onglet", hidden: true })]);
     b.addEventListener("click", () => montrerOnglet(id));
   });
   $("#onglets").addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    const i = ONGLETS.findIndex((o) => o[0] === ongletActuel), j = (i + (e.key === "ArrowRight" ? 1 : ONGLETS.length - 1)) % ONGLETS.length;
+    const sens = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!sens) return;
+    e.preventDefault();
+    const i = ONGLETS.findIndex((o) => o[0] === ongletActuel), j = (i + sens + ONGLETS.length) % ONGLETS.length;
     montrerOnglet(ONGLETS[j][0]); $("#o-" + ONGLETS[j][0]).focus();
   });
   requestAnimationFrame(() => anim.pouce($("#pouce"), $("#o-" + ongletActuel), true));
@@ -27,25 +29,57 @@ function montrerOnglet(id) {
     b.setAttribute("aria-selected", String(actif)); b.tabIndex = actif ? 0 : -1;
     v.hidden = !actif;
   });
+  $("#app").dataset.espace = id;
   anim.pouce($("#pouce"), $("#o-" + id));
-  if (avant !== id) anim.entree($("#v-" + id), { duree: .2 });
-  carte.attenuer(id === "agenda");
-  if (id !== "agenda") carte.dessinerJournee(null);
+  if (avant !== id) { anim.entree($("#v-" + id), { duree: .2 }); stock.ecrire("onglet", { id, jour: aujourdhui() }); }
+  carte.attenuer(id === "agenda" || id === "aujourdhui");
+  if (id !== "agenda" && id !== "aujourdhui") carte.dessinerJournee(null);
   rendreOnglet(true);
-  feuille.monter("moitie");
+  // Le pilotage se lit en grand : sur téléphone, la feuille monte.
+  feuille.monter(id === "pilotage" ? "haut" : "moitie");
 }
 function rendreOnglet(ouverture) {
-  if (ongletActuel === "prospects") rendreProspects();
+  majTete();
+  if (ongletActuel === "aujourdhui") rendreAujourdhui();
+  else if (ongletActuel === "prospects") rendreProspects();
   else if (ongletActuel === "phoning") rendrePhoning();
   else if (ongletActuel === "pilotage") rendrePilotage();
   else rendreAgenda(ouverture);
 }
+// La tête du panneau : l'espace où l'on est, une ligne qui le situe, et le périmètre que tout ce qui suit respecte.
+const SOUS_TITRES = {
+  aujourdhui: () => majuscule(jourTexte(aujourdhui())),
+  prospects: () => "",
+  phoning: () => { const q = perimetreActuel(), auj = aujourdhui(), l = tousLesAppels((a) => !a.importe && a.le && isoLocal(new Date(a.le)) === auj && appelDuPerimetre(a, q)); return pluriel(l.length, "appel") + " aujourd'hui, " + pluriel(l.filter((a) => a.issue === "rdv").length, "rendez-vous", "rendez-vous") + (partageActif() && !q.tout && q.cle !== "moi" ? " dans ce périmètre" : ""); },
+  agenda: () => { const l = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "prevu" && r.date >= aujourdhui() && rdvDuPerimetre(r, perimetreActuel())); return l.length ? pluriel(l.length, "rendez-vous à venir", "rendez-vous à venir") : "Aucun rendez-vous à venir"; },
+  pilotage: () => (partageActif() ? (estGerant() ? "À jour en direct" : "Vos chiffres, à jour en direct") : "L'activité de cet appareil")
+};
+function majTete() {
+  const o = ONGLETS.find((x) => x[0] === ongletActuel), sous = SOUS_TITRES[ongletActuel]();
+  $("#titre-espace").textContent = fr(o[1]);
+  $("#sous-titre-espace").textContent = fr(sous);
+  $("#sous-titre-espace").hidden = !sous;
+  // Le choix du périmètre ne se redessine que s'il change : un menu ouvert reste ouvert quand l'équipe envoie ses actions.
+  const z = $("#tete-perimetre"), l = perimetresPossibles(), sig = l.length < 2 ? "" : perimetreActuel().cle + "|" + l.map((p) => p.cle + p.nom).join(",");
+  if (z.dataset.sig !== sig) { z.dataset.sig = sig; vider(z); if (sig) z.appendChild(selecteurPerimetre()); z.hidden = !sig; }
+  majBadges();
+}
+// Les pastilles du rail : ce qui m'attend au téléphone et à l'agenda.
+const majBadges = plusTard(() => {
+  if (!appPrete || $("#app").hidden) return;
+  const taches = mesTaches(perimetreActuel()), n = (cles) => taches.filter((t) => cles.includes(t.cle) && t.urgent).reduce((s, t) => s + t.n, 0);
+  const poser = (id, v, texte) => { const b = $("#o-" + id + " .badge-onglet"); if (!b) return; b.hidden = !v; b.textContent = v > 99 ? "99+" : String(v); b.setAttribute("aria-label", v ? fr(texte) : ""); };
+  const r = n(["rappels"]), a = n(["confirmer", "noter", "relancer"]);
+  poser("phoning", r, pluriel(r, "rappel") + " à passer");
+  poser("agenda", a, pluriel(a, "action") + " en attente");
+}, 350);
 
 /* ---------- Les sous-vues : une fiche, un détail, un réglage, par-dessus l'espace en cours ---------- */
 let sousVueActuelle = null;
 function ouvrirSousVue(construire, cle) {
   const el = $("#sous-vue"), deja = !el.hidden;
   sousVueActuelle = { construire, cle };
+  $("#panneau").classList.add("detail");
   dessinerSousVue(false);
   el.hidden = false;
   $(".vues").classList.add("sous-ouverte");
@@ -72,7 +106,10 @@ function rafraichirSousVue() {
 function fermerSousVue(instantane) {
   const el = $("#sous-vue");
   if (el.hidden) return;
+  // Quitter « Autour de moi » arrête le suivi de la position.
+  if (sousVueActuelle && sousVueActuelle.cle === "terrain") { arreterSuivi(); carte.montrerPosition(null); }
   sousVueActuelle = null;
+  $("#panneau").classList.remove("detail");
   $(".vues").classList.remove("sous-ouverte");
   if (instantane) { el.hidden = true; vider(el); return; }
   anim.sortie(el, { x: 14 }).then(() => { if (!sousVueActuelle) { el.hidden = true; vider(el); } });
@@ -88,10 +125,6 @@ function puce(texte, actif, onclick, extra) {
 }
 function compte(n) { return h("span", { class: "compte" }, fmt.format(n)); }
 function pastilleStatut(code) { const s = statutDe(code); return h("span", { class: "pastille" }, h("i", { style: { background: "var(" + s.var + ")" } }), s.nom); }
-function barresPriorite(p) {
-  const n = p.niveau === "haute" ? 3 : p.niveau === "moyenne" ? 2 : 1;
-  return h("span", { class: "barres n" + n, role: "img", "aria-label": "Priorité " + p.niveau + ", " + p.score + " sur 100", title: "Priorité " + p.niveau + ", " + p.score + " sur 100" }, h("b"), h("b"), h("b"));
-}
 function compter(cle) {
   const n = {};
   for (const p of etat.prospects) { const k = p[cle] || ""; n[k] = (n[k] || 0) + 1; }
@@ -99,7 +132,7 @@ function compter(cle) {
 }
 function basculer(liste, valeur) { const i = liste.indexOf(valeur); if (i >= 0) liste.splice(i, 1); else liste.push(valeur); }
 /* ---------- L'espace Prospects ---------- */
-const prospectsUi = { pret: false, rouleau: null, legende: null, indic: null, champ: null, reste: null };
+const prospectsUi = { pret: false, rouleau: null, legende: null, indic: null, champ: null, filtres: null, reste: null };
 let listeMax = 50;
 function rendreProspects() {
   const v = $("#v-prospects"), f = etat.filtres, u = prospectsUi;
@@ -111,78 +144,75 @@ function rendreProspects() {
     u.indic = h("div", { class: "indic" });
     u.champ = h("input", { class: "saisie", type: "search", placeholder: "Nom, activité, ville, dirigeant, SIREN", "aria-label": "Chercher dans les prospects" });
     u.champ.addEventListener("input", plusTard(() => { etat.filtres.texte = u.champ.value; listeMax = 50; recalculer(); }, 180));
-    u.reste = h("div", { style: { display: "grid", gap: "18px" } });
-    ajouter(v, [h("div", { class: "entete-vue entete-prospects" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende, u.indic), h("div", { class: "recherche-collee" }, u.champ), u.reste]);
+    u.filtres = h("button", { class: "btn", type: "button", "data-k": "filtres", onclick: ouvrirFiltres });
+    u.reste = h("div", { style: { display: "grid", gap: "14px" } });
+    ajouter(v, [h("div", { class: "entete-prospects" }, h("div", { class: "entete-compte" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende), u.indic), h("div", { class: "recherche-collee" }, u.champ, u.filtres), u.reste]);
     u.pret = true;
   }
   if (document.activeElement !== u.champ && u.champ.value !== f.texte) u.champ.value = f.texte;
   const sel = etat.selection, total = totalDuPerimetre();
   anim.compteur(u.rouleau, sel.length);
-  u.legende.textContent = fr((sel.length > 1 ? "prospects dans la sélection" : "prospect dans la sélection") + (sel.length !== total ? ", sur " + fmt.format(total) : ""));
+  u.legende.textContent = fr((sel.length > 1 ? "prospects" : "prospect") + (sel.length !== total ? " sur " + fmt.format(total) : " dans la sélection"));
   const nonPlaces = sel.filter((p) => p.lat === null).length;
   vider(u.indic);
   ajouter(u.indic, [h("span", null, h("b", null, fmt.format(sel.filter((p) => p.tel).length)), " avec téléphone"),
     h("span", null, h("b", null, fmt.format(sel.filter((p) => p.niveau === "haute").length)), " en priorité haute"),
     nonPlaces ? h("span", null, h("b", null, fmt.format(nonPlaces)), " pas encore sur la carte") : null]);
+  const n = nbFiltresActifs();
+  vider(u.filtres).append(icone("filtre"), ...(n ? [document.createTextNode(String(n))] : []));
+  u.filtres.setAttribute("aria-label", n ? "Filtres (" + n + ")" : "Tous les filtres");
+  u.filtres.setAttribute("aria-pressed", String(n > 0));
   const r = u.reste, actif = document.activeElement, cleFocus = actif && r.contains(actif) && actif.dataset ? actif.dataset.k : null;
+  const defile = $(".defile", r), aGauche = defile ? defile.scrollLeft : 0;
   vider(r);
   if (cleFocus) requestAnimationFrame(() => { const x = $$("[data-k]", r).find((y) => y.dataset.k === cleFocus); if (x) x.focus({ preventScroll: true }); });
-  // Les rappels du jour, toutes campagnes confondues.
-  const dus = etat.prospects.filter((p) => { const e = etatDe(p); return e.statut === "rappeler" && e.rappel && e.rappel <= aujourdhui(); }).length;
-  if (dus && !f.rappels) r.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, pluriel(dus, "rappel prévu", "rappels prévus") + " pour aujourd'hui ou avant."),
-    h("button", { class: "btn btn-petit", type: "button", onclick: () => { etat.filtres = Object.assign(filtresVides(), { rappels: true }); etat.zone = null; carte.dessinerZone(); listeMax = 50; recalculer(); } }, "Les voir")));
-  if (f.rappels) r.appendChild(h("div", { class: "alerte" }, icone("horloge"), h("p", null, "Seulement les rappels prévus jusqu'à aujourd'hui."),
-    h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.rappels = false; recalculer(); } }, "Retirer")));
-  if (f.campagne) {
-    const c = campagneDe(f.campagne);
-    r.appendChild(h("div", { class: "alerte bleue" }, icone("telephone"), h("p", null, "Seulement la campagne « " + (c ? c.nom : "supprimée") + " »."),
-      h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.campagne = ""; recalculer(); } }, "Retirer")));
-  }
-  // Le périmètre : celui de son équipe, ou celui que l'encadrement choisit (toute la BU, une région, une équipe).
-  const perim = blocPerimetre();
-  if (perim) r.appendChild(perim);
-  // Les vues enregistrées : un geste pour revenir à une sélection.
-  r.appendChild(blocVues());
-  // La zone.
-  r.appendChild(h("div", { class: "zone-pill" }, icone("cible"), h("p", null, texteZone()),
-    etat.zone ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer") : null));
-  // Les créations récentes de toute la France, à ajouter aux prospects depuis la carte.
-  const ix = creations.index;
-  r.appendChild(h("button", { class: "entree-creations", type: "button", "data-k": "entree-creations",
-    onclick: async () => { if (!creations.actif) await creations.activer(true); ouvrirCreations(); } },
-    h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle")),
-    h("p", null, creations.actif && ix ? "Créations récentes sur la carte, " + pluriel(ix.nouvelles, "nouvelle", "nouvelles") + " depuis le " + dateTexte(ix.depuis) : "Les créations récentes de toute la France")));
-  // Les filtres rapides, et le reste derrière « Filtres ».
-  const n = nbFiltresActifs();
+  // Les choix rapides, sur une rangée qui défile : les filtres courants, les vues enregistrées, les créations récentes.
+  const changer = (fn) => () => { fn(); listeMax = 50; recalculer(); };
   const proches = tranchesDuFichier().filter((x) => (rangTemps(x) ?? 999) < 30);
   const prochesActif = proches.length && f.tranches.length === proches.length && proches.every((x) => f.tranches.includes(x));
-  r.appendChild(h("div", { class: "puces" },
-    proches.length ? puce("Moins de 30 min de route", prochesActif, () => { f.tranches = prochesActif ? [] : proches.slice(); listeMax = 50; recalculer(); }) : null,
-    puce("Priorité haute", f.niveau === "haute", () => { f.niveau = f.niveau === "haute" ? "" : "haute"; listeMax = 50; recalculer(); }),
-    puce("Avec téléphone", f.coord === "tel", () => { f.coord = f.coord === "tel" ? "" : "tel"; listeMax = 50; recalculer(); }),
-    puce("Moins de 6 mois", f.age === 6, () => { f.age = f.age === 6 ? null : 6; listeMax = 50; recalculer(); }),
-    puce("Jamais appelés", f.statuts.length === 1 && f.statuts[0] === "", () => { f.statuts = f.statuts.length === 1 && f.statuts[0] === "" ? [] : [""]; listeMax = 50; recalculer(); }),
-    partageActif() && etat.prospects.some((p) => responsableDe(p) === monId()) ? puce("Attribués à moi", f.responsable === "moi", () => { f.responsable = f.responsable === "moi" ? "" : "moi"; listeMax = 50; recalculer(); }) : null,
-    h("button", { class: "puce", type: "button", "aria-pressed": String(n > 0), onclick: ouvrirFiltres }, icone("filtre"), n ? "Filtres (" + n + ")" : "Tous les filtres")));
+  const dus = etat.prospects.filter((p) => { const e = etatDe(p); return e.statut === "rappeler" && e.rappel && e.rappel <= aujourdhui(); }).length;
+  const jamais = f.statuts.length === 1 && f.statuts[0] === "", ix = creations.index;
+  const rangee = h("div", { class: "puces defile", role: "group", "aria-label": "Filtres rapides et vues" },
+    puce("Priorité haute", f.niveau === "haute", changer(() => { f.niveau = f.niveau === "haute" ? "" : "haute"; })),
+    puce("Avec téléphone", f.coord === "tel", changer(() => { f.coord = f.coord === "tel" ? "" : "tel"; })),
+    puce("Jamais appelés", jamais, changer(() => { f.statuts = jamais ? [] : [""]; })),
+    dus || f.rappels ? puce("Rappels dus", f.rappels, () => { const oui = !f.rappels; etat.filtres = oui ? Object.assign(filtresVides(), { rappels: true }) : filtresVides(); if (oui) { etat.zone = null; carte.dessinerZone(); } listeMax = 50; recalculer(); }, compte(dus)) : null,
+    puce("Moins de 6 mois", f.age === 6, changer(() => { f.age = f.age === 6 ? null : 6; })),
+    proches.length ? puce("Moins de 30 min de route", prochesActif, changer(() => { f.tranches = prochesActif ? [] : proches.slice(); })) : null,
+    partageActif() && etat.prospects.some((p) => responsableDe(p) === monId()) ? puce("Attribués à moi", f.responsable === "moi", changer(() => { f.responsable = f.responsable === "moi" ? "" : "moi"; })) : null,
+    h("button", { class: "puce", type: "button", "data-k": "entree-creations", title: ix && ix.nouvelles ? pluriel(ix.nouvelles, "nouvelle création", "nouvelles créations") + " depuis le " + dateTexte(ix.depuis) : null,
+      onclick: async () => { if (!creations.actif) await creations.activer(true); ouvrirCreations(); } }, h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle")), "Créations récentes"),
+    pucesVues(n > 0 || !!etat.zone));
+  r.appendChild(rangee);
+  rangee.scrollLeft = aGauche;
+  // Ce qui restreint la liste en plus des filtres : une campagne, une zone tracée, le périmètre d'une équipe.
+  if (f.campagne) {
+    const c = campagneDe(f.campagne);
+    r.appendChild(h("div", { class: "zone-pill" }, icone("telephone"), h("p", null, "Seulement la campagne « " + (c ? c.nom : "supprimée") + " »."),
+      h("button", { class: "btn btn-petit", type: "button", onclick: () => { f.campagne = ""; recalculer(); } }, "Retirer")));
+  }
+  if (etat.zone) r.appendChild(h("div", { class: "zone-pill" }, icone("cible"), h("p", null, texteZone()), h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer")));
+  const perim = blocPerimetre();
+  if (perim) r.appendChild(perim);
   // Ce qu'on fait de la sélection.
   const avecTel = sel.filter((p) => p.tel).length;
-  r.appendChild(h("div", { class: "actions" },
+  const outil = (texte, ic, fn, inactif, classe) => h("button", { class: "btn btn-outil" + (classe ? " " + classe : ""), type: "button", disabled: inactif || null, "aria-label": texte, title: texte, onclick: fn }, icone(ic));
+  r.appendChild(h("div", { class: "actions actions-selection" },
     estGerant() ? h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => nouvelleCampagne() }, icone("telephone"), "Lancer une campagne")
       : h("button", { class: "btn btn-plein", type: "button", disabled: !avecTel || null, onclick: () => appelerSelection() }, icone("telephone"), "Appeler la sélection"),
-    h("button", { class: "btn", type: "button", disabled: sel.length < 2 || null, onclick: () => ouvrirSecteurs() }, icone("groupe"), "Secteurs"),
-    h("button", { class: "btn", type: "button", disabled: !sel.length || null, onclick: () => exporterSelection() }, icone("exporter"), "Exporter"),
-    h("button", { class: "btn seulement-large", type: "button", disabled: !sel.length || null, onclick: () => ouvrirTableau() }, icone("liste"), "Tableau")));
+    outil("Tableau", "liste", () => ouvrirTableau(), !sel.length, "seulement-large"),
+    outil("Secteurs", "groupe", () => ouvrirSecteurs(), sel.length < 2),
+    outil("Exporter", "exporter", () => exporterSelection(), !sel.length)));
   // La liste.
   if (!sel.length) {
     r.appendChild(h("p", { class: "aide" }, total ? "Aucun prospect ne passe les filtres. Élargissez la zone ou retirez un filtre." : "Importez un export Excel de prospects, ou ajoutez des créations récentes depuis la carte."));
     return;
   }
-  const tri = h("select", { class: "saisie", "aria-label": "Trier la liste", style: { width: "auto", minHeight: "34px", padding: "4px 34px 4px 12px", fontSize: "14px" },
+  const tri = h("select", { class: "select-tri", "aria-label": "Trier la liste",
     onchange: (e) => { etat.tri = e.target.value; trier(etat.selection); listeMax = 50; rendreProspects(); enregistrerTout(); } },
     TRIS.filter(([k]) => k !== "distance" || (etat.zone && etat.zone.centre)).map(([k, t]) => h("option", { value: k, selected: etat.tri === k ? "selected" : null }, t)));
   const groupe = h("div", { class: "groupe-liste liste-prospects" }, sel.slice(0, listeMax).map(rangDe));
-  r.appendChild(h("div", { class: "bloc" }, h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" } }, h("h3", { class: "titre-section" }, "Dans l'ordre de la liste"), tri),
-    groupe));
+  r.appendChild(h("div", { class: "bloc" }, h("label", { class: "tri" }, h("span", null, "Trier par"), tri), groupe));
   if (sel.length > listeMax) {
     // La suite arrive toute seule en défilant ; le bouton reste pour le clavier.
     const plus = h("button", { class: "btn", type: "button", onclick: () => { listeMax += 200; rendreProspects(); } }, "Afficher " + fmt.format(Math.min(200, sel.length - listeMax)) + " de plus");
@@ -207,18 +237,18 @@ function rangDe(p) {
     p.creation ? (p.aVenir ? "démarre en " : "créée en ") + moisTexte(p.creation) : ""].filter(Boolean).join(", ");
   return h("div", { class: "rang", role: "button", tabindex: 0, "data-id": p.id, onclick: () => { ouvrirFiche(p); carte.allerA(p); },
     onkeydown: (ev) => { if (ev.key === "Enter") { ouvrirFiche(p); carte.allerA(p); } } },
-    h("i", { style: { background: carte.couleurDe(p) } }),
+    notePriorite(p, 36, carte.couleurDe(p)),
     h("div", null, h("strong", null, nomAffiche(p)), h("span", { class: "sous" }, sous),
       p.tel ? h("div", { class: "liens" }, h("a", { href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, icone("telephone"), p.tel)) : null),
     h("div", { class: "droite" }, verrouDe(p.id) ? h("span", { class: "pastille en-appel", title: verrouDe(p.id).nom + " l'appelle en ce moment" }, icone("verrou"), verrouDe(p.id).nom) : e.statut ? pastilleStatut(e.statut) : null,
-      e.responsable && partageActif() ? h("span", { class: "avatar avatar-mini", title: "Attribué à " + nomResponsable(e.responsable) }, initiale(nomResponsable(e.responsable))) : null, barresPriorite(p)));
+      e.responsable && partageActif() ? h("span", { class: "avatar avatar-mini", title: "Attribué à " + nomResponsable(e.responsable) }, initiale(nomResponsable(e.responsable))) : null));
 }
 function texteZone() {
   const z = etat.zone;
   if (!z) return "Toute la carte. Tracez une zone : un rayon, un temps de route ou un lasso.";
   if (z.type === "rayon") return "À moins de " + z.km + " km" + (z.lieu ? " de " + z.lieu : " du point choisi") + ".";
   if (z.type === "temps") return z.attente ? "Calcul des " + z.minutes + " minutes de route…" : "À moins de " + dureeTexte(z.minutes) + " de route en voiture" + (z.lieu ? " de " + z.lieu : "") + ".";
-  return "Dans la zone tracée au lasso.";
+  return z.hexagone ? "Dans l'hexagone choisi sur la carte." : "Dans la zone tracée au lasso.";
 }
 
 /* ---------- Tous les filtres ---------- */
@@ -326,17 +356,17 @@ function construireFiche(el, p) {
   const rdvs = rdvsDuProspect(p);
   const appels = (e.appels || []).slice(-8).reverse();
   ajouter(el, [
-    h("div", { class: "entete-vue fiche" }, h("h2", null, nomAffiche(p)),
-      nomAffiche(p) !== p.nom ? h("p", { class: "aide" }, p.nom) : null,
-      h("p", { class: "aide" }, [p.activite, p.ville].filter(Boolean).join(", ")),
-      h("div", { class: "actions", style: { marginTop: "4px" } }, pastilleStatut(e.statut), barresPriorite(p), h("span", { class: "aide" }, "Priorité " + p.niveau + ", " + p.score + " sur 100"))),
+    h("div", { class: "entete-vue fiche" }, h("div", { class: "fiche-tete" }, h("div", null, h("h2", null, nomAffiche(p)),
+      p.enseigne && normaliser(p.enseigne) !== normaliser(p.nom) ? h("p", { class: "aide" }, nomLisible(p.nom)) : null,
+      h("p", { class: "aide" }, [p.activite, p.ville].filter(Boolean).join(", "))), notePriorite(p, 54)),
+      e.statut ? h("div", { class: "actions" }, pastilleStatut(e.statut)) : null),
     pris ? h("div", { class: "alerte rouge" }, icone("verrou"), h("p", null, pris.nom + " appelle cette entreprise en ce moment.")) : null,
     blocCoordonnees(p, { mail: true }),
+    blocConseil(p),
     h("div", { class: "liens-fiche" },
+      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "" }) }, icone("calendrier"), "Prendre un RDV"),
       p.site ? lien(/^https?:/i.test(p.site) ? p.site : "https://" + p.site, "site", "Site", true) : null,
-      p.siren ? lien("https://annuaire-entreprises.data.gouv.fr/entreprise/" + p.siren, "fiche", "Annuaire", true) : null,
-      p.lat !== null ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.allerA(p, 16) }, icone("carte"), "Sur la carte") : null,
-      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "" }) }, icone("calendrier"), "Prendre un RDV")),
+      p.lat !== null ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.allerA(p, 16) }, icone("carte"), "Sur la carte") : null),
     h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Statut"), statuts,
       e.statut === "rappeler" ? h("div", { class: "champ" }, h("span", null, "À rappeler le"), h("div", { class: "rappel-quand" }, rappel, rappelHeure)) : null),
     blocAttribution(p),
@@ -350,16 +380,17 @@ function construireFiche(el, p) {
     appels.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Derniers appels"), h("div", { class: "groupe-liste" }, appels.map((a) => {
       const k = campagneDe(a.campagne), dt = new Date(a.le);
       return h("div", { class: "ligne" }, h("i", { style: { width: "9px", height: "9px", borderRadius: "50%", flex: "none", background: "var(" + statutDe(a.issue).var + ")" } }),
-        h("span", null, statutDe(a.issue).nom + (a.par ? ", par " + a.par : "") + (k ? " (" + k.nom + ")" : "")),
-        h("span", { class: "fin" }, dt.toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) + ", " + heureTexte(dt.getHours() * 60 + dt.getMinutes())));
+        h("span", { class: "personne-texte" }, h("span", null, statutDe(a.issue).nom), h("small", null, majuscule(jourTexte(isoLocal(dt))) + " à " + heureTexte(dt.getHours() * 60 + dt.getMinutes())
+          + (a.par ? ", par " + a.par : "") + (k ? ", campagne " + k.nom : ""))));
     }))) : null,
+    blocAnnuaire(p),
     h("dl", { class: "infos" },
       p.dirigeant ? [h("dt", null, "Dirigeant"), h("dd", null, p.dirigeant + (p.qualite ? ", " + p.qualite.toLowerCase() : ""))] : null,
       p.creation ? [h("dt", null, p.aVenir ? "Démarre le" : "Créée le"), h("dd", null, dateTexte(p.creation) + (p.aVenir ? " (date de début d'activité déclarée, à venir)" : p.mois !== null ? " (" + (p.mois < 1 ? "ce mois-ci" : p.mois < 24 ? "il y a " + pluriel(p.mois, "mois", "mois") : "il y a " + Math.floor(p.mois / 12) + " ans") + ")" : ""))] : null,
       p.tempsRoute ? [h("dt", null, "Temps de route"), h("dd", null, p.tempsRoute + ", depuis le centre de la recherche du fichier")] : null,
       p.naf ? [h("dt", null, "Activité"), h("dd", null, (p.activite ? p.activite + ", " : "") + "NAF " + p.naf)] : null,
       p.effectif ? [h("dt", null, "Effectif"), h("dd", null, p.effectif)] : null,
-      p.adresse || p.ville ? [h("dt", null, "Adresse"), h("dd", null, p.adresse || [p.cp, p.ville].join(" "))] : null,
+      p.adresse || p.ville ? [h("dt", null, "Adresse"), h("dd", null, adresseDe(p))] : null,
       d !== null ? [h("dt", null, "Distance"), h("dd", null, fmt1.format(d) + " km du centre de la zone, à vol d'oiseau")] : null,
       p.siren ? [h("dt", null, "SIREN"), h("dd", { class: "chiffres" }, p.siren + (p.siret ? ", SIRET " + p.siret : ""))] : null,
       p.signes ? [h("dt", null, "Signes repérés"), h("dd", null, p.signes)] : null,
@@ -368,7 +399,9 @@ function construireFiche(el, p) {
       e.groupe ? [h("dt", null, "Secteur"), h("dd", null, e.groupe)] : null,
       [h("dt", null, "Position"), h("dd", null, precision)],
       [h("dt", null, "Fichier"), h("dd", null, p.origines.join(", "))]),
-    p.raisons.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Pourquoi cette priorité"), h("ul", { class: "raisons" }, p.raisons.map((r) => h("li", null, majuscule(r) + ".")))) : null
+    raisonsDe(p).length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Priorité " + p.niveau + ", " + p.score + " sur 100"),
+      h("ul", { class: "raisons" }, raisonsDe(p).map((r) => h("li", null, r.texte + (r.preuve ? " (" + r.preuve + ")" : "") + "."))),
+      h("p", { class: "aide" }, analyse().confiance ? "La note part de règles simples (ancienneté, enseigne, salariés, téléphone), corrigées par les " + pluriel(analyse().base.n, "appel") + " de l'équipe." : "La note suit des règles simples. Elle se corrigera avec les résultats dès que l'équipe aura assez d'appels.")) : null
   ]);
 }
 
@@ -396,7 +429,7 @@ function reglageZone() {
       h("div", { class: "puces" }, [10, 15, 20, 30, 45, 60, 90, 120].map((m) => puce(dureeTexte(m), z.minutes === m, () => carte.zoneTemps(z.centre, m, z.lieu)))),
       h("div", { class: "actions" }, h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer la zone"))]);
   } else if (z && z.type === "lasso") {
-    ajouter(r, [h("div", { class: "ligne-reglage" }, h("span", null, "Zone tracée au lasso"), h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer"))]);
+    ajouter(r, [h("div", { class: "ligne-reglage" }, h("span", null, z.hexagone ? "Hexagone choisi" : "Zone tracée au lasso"), h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.effacerZone() }, "Effacer"))]);
   } else if (carte.lieu) {
     const l = carte.lieu;
     ajouter(r, [h("div", { class: "ligne-reglage" }, h("b", null, l.titre || l.label), h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer", onclick: () => { carte.lieu = null; if (carte.lieuCouche) carte.lieuCouche.remove(); reglageZone(); } }, icone("croix"))),

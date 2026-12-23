@@ -7,6 +7,7 @@ const AFF_ZOOM_POINTS = 12;       // à partir de ce zoom, toujours des points
 const AFF_ZOOM_BULLES = 8;        // en dessous, toujours des bulles
 const AFF_SEUIL_POINTS = 2500;    // entre les deux : des points tant que la vue en montre moins, prospects et créations ensemble
 const AFF_PAS = 84;               // la maille du regroupement, en pixels
+const AFF_SERRE = 12;             // plus de points que cela par maille, en moyenne : ils se cachent les uns les autres
 
 const affichage = {
   mode: "points", bulles: [], couche: null, pret: false,
@@ -23,14 +24,19 @@ const affichage = {
 
   // Points ou bulles : de près des points, de loin des bulles, et entre les deux selon ce que la vue contient.
   decider() {
+    if (densite.actif) return "densite";
     const m = carte.map, z = m.getZoom();
     if (z >= AFF_ZOOM_POINTS) return "points";
     if (z < AFF_ZOOM_BULLES) return "bulles";
-    const b = m.getBounds();
+    const b = m.getBounds(), mailles = new Set();
     let n = 0;
     for (const p of etat.selection) {
-      if (p.lat !== null && b.contains([p.lat, p.lon]) && ++n > AFF_SEUIL_POINTS) return "bulles";
+      if (p.lat === null || !b.contains([p.lat, p.lon])) continue;
+      if (++n > AFF_SEUIL_POINTS) return "bulles";
+      const pt = m.latLngToContainerPoint([p.lat, p.lon]);
+      mailles.add(Math.floor(pt.x / AFF_PAS) + ":" + Math.floor(pt.y / AFF_PAS));
     }
+    if (n > 150 && n / mailles.size > AFF_SERRE) return "bulles";
     if (creations.actif && creations.index) n += creations.estimer(b);
     return n > AFF_SEUIL_POINTS ? "bulles" : "points";
   },
@@ -39,10 +45,11 @@ const affichage = {
     const mode = this.decider();
     if (mode !== this.mode) {
       this.mode = mode;
-      if (mode === "bulles") carte.map.removeLayer(carte.couchePoints);
+      if (mode !== "points") carte.map.removeLayer(carte.couchePoints);
       else carte.couchePoints.addTo(carte.map);
       carte.legende();
     }
+    if (mode === "densite") { densite.calculer(); densite.couche.peindre(); }
     this.calculer();
     this.couche.peindre();
     if (creations.couche) creations.dessiner();
@@ -81,6 +88,7 @@ const affichage = {
     return this.bulles.map((g) => { const p = m.latLngToContainerPoint(g.centre); return { x: p.x, y: p.y, r: g.r }; });
   },
   clic(e) {
+    if (this.mode === "densite" && !carte.outil) return densite.clic(e);
     if (this.mode !== "bulles" || carte.outil) return false;
     const m = carte.map, p = m.latLngToContainerPoint(e.latlng);
     const g = this.bulles.find((x) => { const c = m.latLngToContainerPoint(x.centre); return (c.x - p.x) ** 2 + (c.y - p.y) ** 2 <= (x.r + 4) ** 2; });

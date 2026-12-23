@@ -100,7 +100,7 @@ const carte = {
   },
   marges() {
     const large = window.innerWidth > 1000;
-    return large ? { paddingTopLeft: [440, 80], paddingBottomRight: [70, 70], maxZoom: 14 } : { paddingTopLeft: [20, 130], paddingBottomRight: [20, Math.round(window.innerHeight * .45)], maxZoom: 14 };
+    return large ? { paddingTopLeft: [largeurPrise() + 18, 80], paddingBottomRight: [70, 70], maxZoom: 14 } : { paddingTopLeft: [20, 130], paddingBottomRight: [20, Math.round(window.innerHeight * .45)], maxZoom: 14 };
   },
   // L'onde radar de la vague : un cercle qui s'élargit et s'efface.
   anneau(centre) {
@@ -130,7 +130,7 @@ const carte = {
     const z = Math.max(this.map.getZoom(), zoom || 14);
     const large = window.innerWidth > 1000;
     // Le prospect au milieu de la partie visible de la carte : à droite du panneau sur ordinateur, au-dessus de la feuille sur téléphone.
-    const pt = this.map.project([p.lat, p.lon], z).subtract(large ? [218, 0] : [0, -Math.round(window.innerHeight * .24)]);
+    const pt = this.map.project([p.lat, p.lon], z).subtract(large ? [Math.round(largeurPrise() / 2), 0] : [0, -Math.round(window.innerHeight * .24)]);
     const cible = this.map.unproject(pt, z);
     const texte = p.titre || null;
     if (REDUIT) { this.map.setView(cible, z); this.signaler(p, texte); return; }
@@ -233,6 +233,16 @@ const carte = {
   },
   finLasso() { if (this.lasso) { this.lasso(); this.lasso = null; } },
 
+  // Ma position : un point bleu et le cercle de sa précision, comme dans une app de cartes.
+  montrerPosition(p) {
+    if (this.positionCouche) this.positionCouche.remove();
+    if (!p) { this.positionCouche = null; return; }
+    const c = [p.lat, p.lon], bleu = this.couleurs.bleu, g = L.layerGroup();
+    if (p.precision > 25 && p.precision < 3000) g.addLayer(L.circle(c, { renderer: this.svg, radius: p.precision, stroke: false, fillColor: bleu, fillOpacity: .12, interactive: false }));
+    g.addLayer(L.circleMarker(c, { renderer: this.svg, radius: 8, color: "#ffffff", weight: 3, fillColor: bleu, fillOpacity: 1, interactive: false }));
+    this.positionCouche = g.addTo(this.map);
+  },
+
   // Un lieu cherché : une épingle, et de quoi en faire une zone.
   epingler(lieu) {
     if (this.lieuCouche) this.lieuCouche.remove();
@@ -246,11 +256,12 @@ const carte = {
     if (this.journeeCouche) { this.journeeCouche.remove(); this.journeeCouche = null; }
     if (this.etapesCouche) { this.etapesCouche.remove(); this.etapesCouche = null; }
     this._planJournee = plan && plan.points.length ? plan : null;
+    this._sigRdvs = "";
     if (!this._planJournee) return;
     const g = L.layerGroup();
     const latlngs = plan.trace && plan.trace.length > 1 ? plan.trace : plan.points.map((x) => [x.lat, x.lon]);
     let ligne = null;
-    if (latlngs.length > 1) {
+    if (latlngs.length > 1 && !plan.sansRoute) {
       g.addLayer(L.polyline(latlngs, { renderer: this.svg, color: this.couleurs.contour, weight: 9, opacity: .95, lineCap: "round", lineJoin: "round", interactive: false }));
       ligne = L.polyline(latlngs, { renderer: this.svg, color: this.couleurs.bleu, weight: 5, opacity: 1, lineCap: "round", lineJoin: "round", interactive: false, dashArray: plan.estime ? "1 9" : null });
       g.addLayer(ligne);
@@ -259,6 +270,13 @@ const carte = {
     const marqueurs = this.etapesJournee();
     if (!this._suivreJournee) { this._suivreJournee = () => { if (this._planJournee) this.etapesJournee(); }; this.map.on("zoomend", this._suivreJournee); }
     if (animer && ligne) anim.trace(ligne._path, marqueurs.map((m) => m._icon && m._icon.firstChild));
+  },
+  // Les rendez-vous du jour de toute l'équipe, sans route : où l'on se trouve aujourd'hui.
+  montrerRdvs(rdvs) {
+    const l = rdvs.filter((r) => posDe(r)), sig = l.length ? l.map((r) => r.id + r.heure + r.lat + r.lon).join("|") : "-";
+    if (this._sigRdvs === sig) return;
+    this.dessinerJournee(l.length ? { points: l.map((r) => ({ type: "rdv", lat: r.lat, lon: r.lon, rdv: r })), trace: null, estime: true, sansRoute: true } : null);
+    this._sigRdvs = sig;
   },
   // Les étiquettes des étapes. Deux étapes trop proches à l'écran pour être lues partagent une étiquette (« 9 h 30, 11 h ») ;
   // au zoom, elles se séparent.
@@ -311,6 +329,7 @@ const carte = {
   legende() {
     const l = $("#legende");
     if (!l) return;
+    if (affichage.mode === "densite") { densite.legende(); return; }
     vider(l);
     const choix = h("select", { "aria-label": "Couleur des points", onchange: (e) => { etat.couleur = e.target.value; this.recolorer(); enregistrerTout(); } },
       [["statut", "Statut"], ["priorite", "Priorité"], ["age", "Ancienneté"], ["groupe", "Secteur"]].map(([v, t]) => h("option", { value: v, selected: etat.couleur === v ? "selected" : null }, t)));
@@ -320,10 +339,14 @@ const carte = {
     if (etat.couleur === "age") items = [[c.vert, "moins de 3 mois"], [c.cyan, "3 à 6 mois"], [c.bleu, "6 à 12 mois"], [c.indigo, "1 à 2 ans"], [c.gris, "plus ancien"]];
     else if (etat.couleur === "groupe") items = nomsDeGroupes().slice(0, 8).map((n) => [this.couleurGroupe(n), n]).concat([[c.gris, "sans secteur"]]);
     else if (etat.couleur === "priorite") items = [[c.bleu, "haute"], [c.cyan, "moyenne"], [c.gris, "basse"]];
-    else items = STATUTS.filter((s) => s.code !== "client" || etat.prospects.some((p) => etatDe(p).statut === "client")).map((s) => [c["statut" + s.code], s.nom]);
+    // Les statuts présents sur la carte, et eux seuls.
+    else { const vus = new Set(etat.selection.map((p) => etatDe(p).statut || "")); items = STATUTS.filter((s) => vus.has(s.code)).map((s) => [c["statut" + s.code], s.nom]); }
     items.forEach(([coul, t]) => l.appendChild(h("span", null, h("i", { style: { background: coul } }), t)));
   }
 };
+
+// La largeur que le rail et le panneau prennent à gauche de la carte, en pixels.
+function largeurPrise() { const p = $("#panneau"); return p && $("#app").dataset.espace !== "pilotage" ? Math.round(p.getBoundingClientRect().right) : 522; }
 
 function nomsDeGroupes() {
   const s = new Set();

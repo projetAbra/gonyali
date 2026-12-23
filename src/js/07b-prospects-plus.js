@@ -37,7 +37,7 @@ function blocAttribution(p) {
   return h("label", { class: "champ" }, h("span", null, "Attribué à"), sel);
 }
 function attribuer(liste, uid) {
-  liste.forEach((p) => { if (responsableDe(p) !== (uid || "")) changerEtat(p, { responsable: uid || "" }); });
+  liste.forEach((p) => { if (responsableDe(p) !== (uid || "")) changerEtat(p, { responsable: uid || "", responsableLe: uid ? new Date().toISOString() : "", responsablePar: uid ? monNom() || "" : "" }); });
   toast(uid ? pluriel(liste.length, "prospect attribué", "prospects attribués") + " à " + nomResponsable(uid) + "." : pluriel(liste.length, "prospect", "prospects") + " sans attribution.");
 }
 
@@ -60,7 +60,7 @@ const COLONNES_TABLEAU = [
   { k: "siret", t: "SIRET", v: (p) => p.siret || p.siren || "" }
 ];
 const tableauUi = { colonnes: ["nom", "activite", "ville", "creation", "tel", "statut", "priorite", "responsable", "dernier"], tri: { k: "priorite", sens: 1 },
-  choisis: new Set(), max: 200, lu: false };
+  choisis: new Set(), max: 200, lu: false, champ: null };
 async function lireReglagesTableau() {
   if (tableauUi.lu) return;
   tableauUi.lu = true;
@@ -77,9 +77,11 @@ function lignesTableau() {
   const cle = c.tri || ((p) => normaliser(c.v(p)));
   return etat.selection.map((p) => [cle(p), p]).sort((a, b) => (a[0] < b[0] ? -s : a[0] > b[0] ? s : 0)).map((x) => x[1]);
 }
+let sortieTableau = 0;
 async function ouvrirTableau() {
   await lireReglagesTableau();
   const ecran = $("#tableau");
+  sortieTableau = 0;
   tableauUi.max = 200;
   ecran.hidden = false;
   dessinerTableau(true);
@@ -88,17 +90,43 @@ async function ouvrirTableau() {
 }
 function fermerTableau() {
   const ecran = $("#tableau");
-  if (ecran.hidden) return;
+  if (ecran.hidden || sortieTableau) return;
+  const cle = sortieTableau = Date.now();
   document.removeEventListener("keydown", clavierTableau, true);
-  anim.sortie(ecran, { y: 8 }).then(() => { ecran.hidden = true; vider(ecran); });
+  if (sousVueActuelle && sousVueActuelle.cle === "filtres") fermerSousVue(true);
+  // Rouvert avant la fin du fondu : il reste.
+  anim.sortie(ecran, { y: 8 }).then(() => { if (sortieTableau !== cle) return; sortieTableau = 0; ecran.hidden = true; vider(ecran); majBadges(); });
 }
-function clavierTableau(e) { if (e.key === "Escape" && !dialogueEstOuvert() && $("#menu").hidden && $("#palette").hidden) { e.preventDefault(); fermerTableau(); } }
+// Échap ferme d'abord la fiche ouverte par-dessus, puis le tableau.
+function clavierTableau(e) { if (e.key === "Escape" && !dialogueEstOuvert() && $("#menu").hidden && !paletteOuverte && !sousVueActuelle) { e.preventDefault(); fermerTableau(); } }
+// La tête du tableau reste en place d'un dessin à l'autre : on y écrit sans être interrompu.
+function teteTableau(ecran) {
+  const deja = $(".tableau-haut", ecran), champ = tableauUi.champ;
+  if (deja) { if (document.activeElement !== champ && champ.value !== etat.filtres.texte) champ.value = etat.filtres.texte; return deja; }
+  const c = tableauUi.champ = h("input", { class: "saisie", type: "search", value: etat.filtres.texte || "", placeholder: "Nom, activité, ville, dirigeant, SIREN", "aria-label": "Chercher dans le tableau" });
+  quandRecherche(c, () => etat.filtres.texte || "", (t) => { etat.filtres.texte = t; tableauUi.max = 200; recalculer(); });
+  return vider(ecran).appendChild(h("div", { class: "tableau-haut" }, h("span", { class: "tuile-ic prospects", "aria-hidden": "true" }, icone("liste")),
+    h("div", { class: "tableau-titre" }, h("h2", null, "Tableau"), h("p", { class: "aide" })), c, h("div", { class: "tableau-outils" }),
+    h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer le tableau", onclick: fermerTableau }, icone("croix"))));
+}
+// Les statuts, avec leur compte dans la sélection : un geste garde les prospects « À appeler », ou ceux à rappeler.
+function pucesStatuts() {
+  const f = etat.filtres, n = {};
+  let l = etat.selection;
+  if (f.statuts.length) { etat.filtres = Object.assign({}, f, { statuts: [] }); try { l = etat.prospects.filter(passe); } finally { etat.filtres = f; } }
+  l.forEach((p) => { const s = etatDe(p).statut || ""; n[s] = (n[s] || 0) + 1; });
+  const garder = (s) => () => { f.statuts = s; tableauUi.max = 200; listeMax = 50; recalculer(); };
+  return h("div", { class: "tableau-puces puces", role: "group", "aria-label": "Statut" }, puce("Tous", !f.statuts.length, garder([]), compte(l.length)),
+    STATUTS.filter((s) => n[s.code] || f.statuts.includes(s.code)).map((s) => { const actif = f.statuts.includes(s.code); return puce(s.nom, actif, garder(actif && f.statuts.length === 1 ? [] : [s.code]), [h("i", { style: { background: "var(" + s.var + ")" } }), compte(n[s.code] || 0)]); }));
+}
 function dessinerTableau(ouverture) {
   const ecran = $("#tableau");
+  enRetard.delete("tableau");
   if (ecran.hidden) return;
-  const corpsAvant = $(".tableau-corps", ecran), haut = corpsAvant ? corpsAvant.scrollTop : 0;
+  const corpsAvant = $(".tableau-corps", ecran), haut = corpsAvant ? corpsAvant.scrollTop : 0, aGauche = corpsAvant ? corpsAvant.scrollLeft : 0;
   const menuOuvert = !!$(".menu-colonnes[open]", ecran);   // une synchronisation ne referme pas ce qu'on est en train de régler
-  vider(ecran);
+  const tete = teteTableau(ecran);
+  Array.from(ecran.children).forEach((x) => { if (x !== tete) x.remove(); });
   const lignes = lignesTableau(), cols = colonnesVisibles(), choisis = tableauUi.choisis;
   // Ce qui n'est plus dans la sélection ne reste pas coché.
   const ids = new Set(lignes.map((p) => p.id));
@@ -139,10 +167,9 @@ function dessinerTableau(ouverture) {
     actions.push(h("button", { class: "btn btn-petit", type: "button", onclick: () => exporterSelection(listeChoisie(), "selection") }, icone("exporter"), "Exporter"));
     actions.push(h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => { choisis.clear(); dessinerTableau(); } }, "Tout décocher"));
   }
-  const entete = h("div", { class: "tableau-haut" },
-    h("button", { class: "btn btn-rond btn-texte", type: "button", "aria-label": "Fermer le tableau", onclick: fermerTableau }, icone("croix")),
-    h("div", { class: "tableau-titre" }, h("h2", null, "Prospects"), h("p", { class: "aide" }, pluriel(lignes.length, "prospect", "prospects") + " dans la sélection" + (choisis.size ? ", " + pluriel(choisis.size, "coché", "cochés") : "") + ". Les filtres et la zone du panneau s'appliquent ici.")),
-    h("div", { class: "tableau-outils" }, menuColonnes));
+  const total = totalDuPerimetre(), nf = nbFiltresActifs();
+  $(".aide", tete).textContent = fr(pluriel(lignes.length, "prospect", "prospects") + (lignes.length !== total ? " sur " + fmt.format(total) : "") + (etat.zone ? ", dans la zone tracée sur la carte" : ""));
+  ajouter(vider($(".tableau-outils", tete)), [h("button", { class: "btn btn-petit", type: "button", "aria-pressed": String(nf > 0), onclick: () => ouvrirFiltres() }, icone("filtre"), nf ? "Filtres (" + fmt.format(nf) + ")" : "Filtres"), menuColonnes]);
   const barre = h("div", { class: "tableau-actions", hidden: !choisis.size || null }, h("b", null, pluriel(choisis.size, "prospect coché", "prospects cochés")), actions);
   // Le tableau : les en-têtes trient, une ligne ouvre la fiche.
   const th = (c) => {
@@ -156,7 +183,7 @@ function dessinerTableau(ouverture) {
     const coche = h("input", { type: "checkbox", "aria-label": "Cocher " + nomAffiche(p), checked: choisis.has(p.id) || null });
     coche.addEventListener("click", (ev) => ev.stopPropagation());
     coche.addEventListener("change", () => { if (coche.checked) choisis.add(p.id); else choisis.delete(p.id); dessinerTableau(); });
-    return h("tr", { "data-id": p.id, class: choisis.has(p.id) ? "cochee" : null, onclick: () => { fermerTableau(); montrerOnglet("prospects"); ouvrirFiche(p); carte.allerA(p); } },
+    return h("tr", { "data-id": p.id, class: choisis.has(p.id) ? "cochee" : null, onclick: () => ouvrirFiche(p) },
       h("td", { class: "case" }, coche),
       cols.map((c) => h(c.fixe ? "th" : "td", c.fixe ? { scope: "row" } : null, c.rendu ? c.rendu(p) : c.k === "tel" && p.tel ? h("a", { href: "tel:" + p.tel.replace(/\s/g, ""), onclick: (ev) => ev.stopPropagation() }, p.tel) : c.v(p))));
   };
@@ -165,7 +192,7 @@ function dessinerTableau(ouverture) {
   const table = h("table", { class: "tableau tableau-prospects" }, h("thead", null, h("tr", null, h("th", { class: "case", scope: "col" }, tous), cols.map(th))), tbody);
   const fin = h("div", { class: "tableau-fin aide" }, lignes.length > tableauUi.max ? "…" : lignes.length ? "" : "Aucun prospect ne passe les filtres.");
   const corps = h("div", { class: "tableau-corps" }, table, fin);
-  ajouter(ecran, [entete, barre, corps]);
+  ajouter(ecran, [pucesStatuts(), barre, corps]);
   // Les lignes suivantes arrivent en défilant.
   if (lignes.length > tableauUi.max && "IntersectionObserver" in window) {
     const obs = new IntersectionObserver((e) => {
@@ -177,10 +204,15 @@ function dessinerTableau(ouverture) {
     }, { root: corps, rootMargin: "600px" });
     obs.observe(fin);
   }
-  if (!ouverture) corps.scrollTop = haut;
+  if (!ouverture) { corps.scrollTop = haut; corps.scrollLeft = aGauche; }
 }
 // Le tableau suit les changements : un statut, une attribution, un appel d'un collègue.
-quandChange(() => { const t = $("#tableau"); if (t && !t.hidden) dessinerTableau(); });
+function rafraichirTableau() {
+  const t = $("#tableau");
+  if (!t || t.hidden) return;
+  if (occupe(t) && (document.activeElement !== tableauUi.champ || gesteEnCours())) enRetard.add("tableau"); else dessinerTableau();
+}
+quandChange(rafraichirTableau);
 // Ajouter des prospects à une campagne : ceux qui n'y sont pas, répartis entre ses appelants.
 function ajouterACampagne(c, liste) {
   if (!gereEquipe(c.equipe || null)) { toast("Cette campagne est gérée par l'encadrement de son équipe.", "erreur"); return; }

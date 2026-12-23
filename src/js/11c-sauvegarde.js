@@ -5,7 +5,7 @@
 function donneesSauvegarde() {
   return { format: "gonyali-sauvegarde", version: 1, le: new Date().toISOString(), outil: NOM_OUTIL,
     prospects: etat.prospects.map((p) => { const o = { id: p.id }; CHAMPS_PROSPECT.forEach((k) => { if (p[k] !== undefined) o[k] = p[k]; }); return o; }),
-    etats: etat.etats, imports: etat.imports, campagnes: etat.campagnes, rdvs: etat.rdvs, equipe: etat.equipe, journees: etat.journees,
+    etats: etat.etats, imports: etat.imports, campagnes: etat.campagnes, rdvs: etat.rdvs, equipe: etat.equipe, journees: etat.journees, messages: Array.from(messages.entries()),
     reglages: { prioritaires: etat.prioritaires, exclusions: etat.exclusions, couleur: etat.couleur, tri: etat.tri } };
 }
 function sauvegarderTout() {
@@ -57,6 +57,8 @@ async function restaurerFichier(f) {
     fusion(etat.campagnes, x.campagnes); fusion(etat.rdvs, x.rdvs); fusion(etat.imports, x.imports);
     if (x.equipe) { fusion(etat.equipe.commerciaux, x.equipe.commerciaux); (x.equipe.appelants || []).forEach((a) => { if (!etat.equipe.appelants.includes(a)) etat.equipe.appelants.push(a); }); }
     Object.assign(etat.journees, x.journees || {});
+    (Array.isArray(x.messages) ? x.messages : []).forEach(([id, m]) => { if (id && m && m.texte && m.fil && !messages.has(id)) messages.set(id, m); });
+    enregistrerMessages();
     if (x.reglages) { if (x.reglages.prioritaires) etat.prioritaires = x.reglages.prioritaires; if (x.reglages.exclusions) etat.exclusions = x.reglages.exclusions; }
     normaliserEquipe();
     etat.prospects.forEach(enrichir);

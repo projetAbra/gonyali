@@ -89,7 +89,7 @@ function blocConseil(p, o) {
   const ligne = (ic, titre, texte, action, classe) => lignes.push(h("div", { class: "ligne-conseil" + (classe ? " " + classe : "") }, icone(ic), h("div", null, h("b", null, titre), texte ? h("p", null, texte) : null), action || null));
   const douteux = numeroDouteux(p);
   if (douteux) ligne("info", "Ce numéro ne répond jamais", pluriel(douteux.essais, "essai", "essais") + " à " + douteux.moments + " moments différents, personne. Cherchez-en un autre avant de le rappeler.", null, "attention");
-  else if (!ferme && p.tel) {
+  else if (!ferme && p.tel && o.moment !== false) {
     const m = momentPour(p);
     if (m) ligne("horloge", m.court, m.texte, null, m.maintenant ? "bon" : "");
   }
@@ -119,7 +119,7 @@ function texteConstat(x) {
   if (x.cle === "rythme") return { icone: "personne", ton: "attention", titre: x.nom + " passe " + fmt.format(Math.round(x.maintenant)) + " appels par jour, contre " + fmt.format(Math.round(x.habitude)) + " d'habitude.", detail: "Sur les cinq derniers jours ouvrés, comparés aux quatre semaines d'avant.", action: { texte: "Voir ses chiffres", fn: () => { pilotageUi.qui = x.nom; pilotageUi.periode = "30"; montrerOnglet("pilotage"); } } };
   if (x.cle === "epuisee") {
     const jours = x.parJour ? x.file / x.parJour : 0;
-    return { icone: "telephone", ton: "attention", titre: "« " + x.c.nom + " » n'a presque plus personne à appeler.", detail: (x.file ? pluriel(x.file, "prospect") + " dans la file, " + (jours < 1 ? "moins d'une journée" : pluriel(Math.round(jours), "jour")) + " au rythme actuel." : "La file est vide."), action: { texte: "Voir la campagne", fn: () => { montrerOnglet("phoning"); ouvrirCampagne(x.c); } } };
+    return { icone: "telephone", ton: "attention", titre: "« " + x.c.nom + " » n'a presque plus personne à appeler.", detail: (x.file ? pluriel(x.file, "prospect") + " dans la file, " + (jours < 1 ? "moins d'une journée" : pluriel(Math.round(jours), "jour")) + " au rythme actuel." : "La file est vide."), action: { texte: "Voir la campagne", fn: () => ouvrirCampagne(x.c) } };
   }
   if (x.cle === "dormante") return { icone: "position", ton: "", titre: x.e.nom + " : " + pluriel(x.aAppeler, "prospect") + " avec téléphone, aucun appel depuis deux semaines.", detail: "", action: { texte: "Les voir", fn: () => { choisirPerimetre("e:" + x.e.id); montrerOnglet("prospects"); } } };
   if (x.cle === "resultats") return { icone: "calendrier", ton: "attention", titre: pluriel(x.l.length, "rendez-vous passé n'a pas de résultat", "rendez-vous passés n'ont pas de résultat") + ".", detail: "Sans eux, les ventes et la qualité des rendez-vous sont sous-estimées" + (x.qui ? ". Surtout chez " + x.qui : "") + ".", action: { texte: "Les noter", fn: () => ouvrirANoter() } };

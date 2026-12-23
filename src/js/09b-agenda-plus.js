@@ -249,22 +249,22 @@ const aConfirmer = () => { const d = prochainJourOuvre(); return etat.rdvs.filte
 const RESULTATS = [["vendu", "Vendu"], ["devis", "Devis envoyé"], ["relancer", "À relancer"], ["sanssuite", "Sans suite"]];
 const aRelancer = () => etat.rdvs.filter((r) => ["devis", "relancer"].includes(r.resultat) && r.relance && r.relance <= aujourdhui()).sort((a, b) => a.relance.localeCompare(b.relance));
 // Le résultat se note en un geste : un rendez-vous prévu passe en « fait », un devis se relance sous une semaine, une vente fait un client.
-function noterResultat(r, v) {
+function noterResultat(r, v, silencieux) {
   const p = r.prospectId ? etat.parId.get(r.prospectId) : null, champs = { resultat: v, resultatLe: v ? new Date().toISOString() : "" };
   if (v && r.statut === "prevu") champs.statut = "fait";
   if ((v === "devis" || v === "relancer") && !r.relance) champs.relance = ajouterJours(aujourdhui(), 7);
   majRdv(r, champs);
-  if (v === "vendu" && p && etatDe(p).statut !== "client") { changerEtat(p, { statut: "client" }); toast(nomAffiche(p) + " passe en « Déjà client »."); }
+  if (v === "vendu" && p && etatDe(p).statut !== "client") { changerEtat(p, { statut: "client" }); if (!silencieux) toast(nomAffiche(p) + " passe en « Déjà client »."); }
 }
 function blocResultat(r) {
   const montant = h("input", { class: "saisie", type: "number", min: 0, step: 10, value: r.montant === null || r.montant === undefined ? "" : r.montant, "aria-label": "Montant (euros)", placeholder: "En euros" });
   montant.addEventListener("change", () => majRdv(r, { montant: montant.value === "" ? null : Math.max(0, Number(montant.value) || 0) }));
   const relance = h("input", { class: "saisie", type: "date", value: r.relance || "", "aria-label": "Relancer le" });
-  relance.addEventListener("change", () => majRdv(r, { relance: relance.value }));
-  return h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Résultat"),
-    h("div", { class: "puces", role: "group", "aria-label": "Résultat du rendez-vous" }, RESULTATS.map(([k, t]) => puce(t, r.resultat === k, () => {
+  quandDate(relance, (v) => majRdv(r, { relance: v }));
+  return h("section", { class: "etape-rdv" }, h("h3", null, h("i", null, "2"), "Qu'a-t-il donné ?"),
+    h("div", { class: "choix-etapes", role: "group", "aria-label": "Résultat du rendez-vous" }, RESULTATS.map(([k, t]) => h("button", { type: "button", class: "choix-etape" + (k === "vendu" ? " bon" : ""), "aria-pressed": String(r.resultat === k), onclick: () => {
       noterResultat(r, r.resultat === k ? "" : k);
-    }))),
+    } }, t))),
     r.resultat ? h("div", { class: "rangee" }, h("label", { class: "champ" }, h("span", null, "Montant"), montant),
       ["devis", "relancer"].includes(r.resultat) ? h("label", { class: "champ" }, h("span", null, "Relancer le"), relance) : null) : null);
 }
@@ -303,7 +303,7 @@ function ouvrirARelancer() {
 /* ---------- La semaine ---------- */
 function lundiDe(iso) { const j = jourSemaine(iso); return ajouterJours(iso, j === 0 ? -6 : 1 - j); }
 function semaineAgenda(v, c, date, liste) {
-  const lundi = lundiDe(date), tous = etat.agenda.tous, visibles = new Set((liste || etat.equipe.commerciaux).map((x) => x.id));
+  const lundi = lundiDe(date), tous = agendaDeTous(), visibles = new Set((liste || etat.equipe.commerciaux).map((x) => x.id));
   const jours = [0, 1, 2, 3, 4, 5].map((k) => ajouterJours(lundi, k)).filter((d, k) => k < 5 || etat.rdvs.some((r) => r.date === d && r.statut !== "annule"));
   v.appendChild(h("div", { class: "semaine-nav" },
     h("button", { class: "btn btn-rond", type: "button", "aria-label": "Semaine précédente", onclick: () => { etat.agenda.date = ajouterJours(lundi, -7); enregistrerReglages(); rendreAgenda(true); } }, icone("fleche")),

@@ -9,7 +9,7 @@ const SERVEUR = { url: "https://qgpqykgwaonlstkegmly.supabase.co", cle: "sb_publ
 const ADRESSE_PUBLIQUE = "https://projetabra.github.io/gonyali/";
 const CHAMPS_PROSPECT = ["nom", "enseigne", "siren", "siret", "tel", "mail", "site", "source", "creation", "activite", "naf", "effectif", "dirigeant", "qualite",
   "adresse", "cp", "ville", "insee", "lat", "lon", "geo", "geoEchec", "adresseEchec", "etab", "signes", "tempsRoute", "origines", "telManuel", "mailManuel", "contact", "telFaux", "annuaire"];
-const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "responsable", "maj"];
+const CHAMPS_ETAT = ["statut", "note", "rappel", "rappelHeure", "groupe", "qualif", "responsable", "responsableLe", "responsablePar", "maj"];
 const DUREE_VERROU = 180000;   // une entreprise reste réservée trois minutes, prolongées tant que sa fiche d'appel est ouverte
 
 const partage = {
@@ -217,6 +217,8 @@ function valeursLocales(type, cle) {
     case "territoire": return valeursTerritoire(cle);
     case "reglage": return valeursReglage(cle);
     case "objectif": return valeursObjectif(cle);
+    case "message": return valeursMessage(cle);
+    case "lu": return valeursLus(cle);
     case "verrou": return partage.verrous.get(cle) || null;
     case "agenda": return partage.agendas.get(cle) || null;
     case "membre": return cle === monId() ? { nom: monNom(), le: new Date().toISOString() } : null;
@@ -433,7 +435,7 @@ async function partageTirer() {
   let recus = 0;
   const premiere = !partage.curseur;
   try {
-    if (premiere) indiquerPartage("reception");
+    if (premiere) { indiquerPartage("reception"); recepteur.premiere = true; }   // tout arrive d'un coup : rien n'est une nouveauté
     while (partageActif()) {
       const c = partage.curseur || {}, t0 = Date.now();
       const res = await appelRpc("tirer", { p_espace: partage.espace.id, p_tx: c.tx || null, p_n: c.n || 0, p_limite: 1000 });
@@ -650,8 +652,10 @@ function apresReception() {
   if (r.imports) stock.ecrire("imports", etat.imports);
   if (r.listes) enregistrerReglages();
   if (r.territoires) { versionTerritoires++; assurerContoursBientot(); }
+  if (r.messages) enregistrerMessages();
   if (!appPrete || $("#app").hidden) {
     if (etat.prospects.length || etat.rdvs.length || etat.campagnes.length) { ouvrirApp(true); placerRdvs(); }
+    annoncerNotifications();
     return;
   }
   if (r.prospects || r.positions) carte.construirePoints();
@@ -661,8 +665,10 @@ function apresReception() {
   if (r.vues) recalculer("vues");
   if (r.territoires) recalculer("perimetre");
   if (r.objectifs) recalculer("objectifs");
+  if (r.messages) apresMessages(r);
   if (r.agenda || r.equipe) { recalculer("agenda"); placerRdvs(); }
   if (typeof rafraichirAppels === "function") rafraichirAppels(r);
+  annoncerNotifications();
   indiquerPartage();
 }
 
@@ -757,7 +763,7 @@ function ligneActivite(x) {
   if (x.type === "appel") {
     qui = x.a.par || "Quelqu'un"; couleur = "var(" + statutDe(x.a.issue).var + ")";
     quoi = "a appelé " + nomAffiche(x.p) + " : " + statutDe(x.a.issue).nom.toLowerCase();
-    ouvrir = () => { montrerOnglet("prospects"); ouvrirFiche(x.p); carte.allerA(x.p); };
+    ouvrir = () => { voirFiche(x.p); };
   } else if (x.type === "rdv") {
     const com = commercialDe(x.r.commercial);
     qui = x.r.prisPar || "Quelqu'un"; couleur = "var(--vert)";
@@ -766,7 +772,7 @@ function ligneActivite(x) {
   } else if (x.type === "campagne") {
     qui = x.c.creePar || "Quelqu'un"; couleur = "var(--bleu)";
     quoi = "a lancé la campagne « " + x.c.nom + " »";
-    ouvrir = () => { montrerOnglet("phoning"); ouvrirCampagne(x.c); };
+    ouvrir = () => { ouvrirCampagne(x.c); };
   } else {
     qui = x.i.par || "Quelqu'un"; couleur = "var(--indigo)";
     quoi = "a importé " + x.i.nom + " (" + pluriel(x.i.ajoutes || 0, "nouveau prospect", "nouveaux prospects") + ")";
@@ -913,6 +919,7 @@ function amorcerPartage() {
   if (etat.equipe.appelants.length) partageNoter("equipe", "appelants", null, 1);
   Object.keys(etat.journees).forEach((k) => partageNoter("journee", k, null, 1));
   etat.imports.forEach((i) => { if (!i.id) i.id = nouvelId("i"); partageNoter("import", i.id, null, Date.parse(i.le) || 1); });
+  messages.forEach((m, id) => partageNoter("message", id, null, Date.parse(m.le) || 1));
   ["prioritaires", "exclusions"].forEach((k) => { if (etat[k]) partageNoter("liste", k, null, 1); });
   enregistrerEtats();
   stock.ecrire("imports", etat.imports);

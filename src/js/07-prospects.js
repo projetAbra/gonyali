@@ -3,34 +3,52 @@
 
 const ONGLETS = [["aujourdhui", "Aujourd'hui", "soleil"], ["prospects", "Prospects", "position"], ["phoning", "Phoning", "telephone"], ["agenda", "Agenda", "calendrier"], ["pilotage", "Pilotage", "graphique"]];
 let ongletActuel = "aujourdhui";
+// Sur ordinateur, tout tient à l'écran : le menu, la page ou la carte, et le détail dans un tiroir à droite.
+const GRAND = window.matchMedia("(min-width: 1001px)");
 
 function preparerOnglets() {
   ONGLETS.forEach(([id, nom, ic]) => {
     const b = $("#o-" + id);
-    ajouter(b, [icone(ic), h("span", null, nom), h("span", { class: "badge-onglet", hidden: true })]);
+    ajouter(b, [h("span", { class: "tuile-ic " + id }, icone(ic)), h("span", { class: "nom" }, nom), h("span", { class: "badge-onglet", hidden: true })]);
+    b.title = nom;
     b.addEventListener("click", () => montrerOnglet(id));
   });
-  $("#onglets").addEventListener("keydown", (e) => {
-    const sens = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!sens) return;
-    e.preventDefault();
-    const i = ONGLETS.findIndex((o) => o[0] === ongletActuel), j = (i + sens + ONGLETS.length) % ONGLETS.length;
-    montrerOnglet(ONGLETS[j][0]); $("#o-" + ONGLETS[j][0]).focus();
+  preparerMenu();
+  document.addEventListener("pointerdown", (e) => { if (!e.button) pointeurBas = Date.now(); }, true);
+  document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") listeReglee = e.target; }, true);
+  ["pointerdown", "keydown"].forEach((n) => document.addEventListener(n, () => { listeReglee = null; }, true));
+  document.addEventListener("dragstart", () => { pointeurBas = Infinity; }, true);
+  ["pointerup", "pointercancel", "dragend"].forEach((n) => document.addEventListener(n, () => {
+    if (n !== "dragend" && pointeurBas === Infinity) return;   // une carte qu'on glisse : le geste finit au lâcher
+    pointeurBas = 0;
+    if (enRetard.size) setTimeout(rattraper, 60);
+  }, true));
+  document.addEventListener("focusout", (e) => {
+    if (!enRetard.size || gesteEnCours()) return;
+    const z = e.target.closest && e.target.closest("#sous-vue, #tableau, .vue");
+    if (!z || !e.relatedTarget || !z.contains(e.relatedTarget)) setTimeout(rattraper, 0);
   });
-  requestAnimationFrame(() => anim.pouce($("#pouce"), $("#o-" + ongletActuel), true));
-  window.addEventListener("resize", plusTard(() => anim.pouce($("#pouce"), $("#o-" + ongletActuel), true), 120));
+  // D'où vient le geste : depuis le tiroir, un détail s'empile et « Retour » y revient ; depuis la liste, il prend la place.
+  ["pointerdown", "keydown"].forEach((n) => document.addEventListener(n, (e) => { origineGeste = e.target; gesteClavier = n === "keydown"; }, true));
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !GRAND.matches || !sousVueActuelle || dialogueEstOuvert() || paletteOuverte || !$("#menu").hidden || !$("#appels").hidden) return;
+    if (e.target.matches && e.target.matches("input, textarea, select")) { e.target.blur(); return; }
+    fermerSousVue();
+  });
+  GRAND.addEventListener("change", () => { if (sousVueActuelle) placerSousVue(sousVueActuelle.cle); poserPage(); carte.map.invalidateSize(); });
 }
 function montrerOnglet(id) {
   fermerSousVue(true);
+  fermerTableau();
   const avant = ongletActuel;
   ongletActuel = id;
   ONGLETS.forEach(([o]) => {
     const b = $("#o-" + o), v = $("#v-" + o), actif = o === id;
-    b.setAttribute("aria-selected", String(actif)); b.tabIndex = actif ? 0 : -1;
+    if (actif) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     v.hidden = !actif;
   });
   $("#app").dataset.espace = id;
-  anim.pouce($("#pouce"), $("#o-" + id));
+  poserPage();
   if (avant !== id) { anim.entree($("#v-" + id), { duree: .2 }); stock.ecrire("onglet", { id, jour: aujourdhui() }); }
   carte.attenuer(id === "agenda" || id === "aujourdhui");
   if (id !== "agenda" && id !== "aujourdhui") carte.dessinerJournee(null);
@@ -38,7 +56,40 @@ function montrerOnglet(id) {
   // Le pilotage se lit en grand : sur téléphone, la feuille monte.
   feuille.monter(id === "pilotage" ? "haut" : "moitie");
 }
+// Une page prend toute la place ; les prospects et la journée d'un commercial se lisent avec la carte.
+function enPage() { return ongletActuel === "aujourdhui" || ongletActuel === "phoning" || ongletActuel === "pilotage" || (ongletActuel === "agenda" && etat.agenda.vue !== "jour" && !!etat.agenda.vue); }
+function poserPage() { $("#app").dataset.page = GRAND.matches && enPage() ? "oui" : "non"; }
+/* Ce qu'on est en train de faire : un changement venu d'un collègue ne redessine ni le champ où l'on écrit, ni la liste déroulante
+   qu'on vient d'ouvrir, ni le bouton sous le doigt, ni la carte qu'on glisse. La partie concernée attend la fin du geste. */
+const CHAMPS = "input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select";
+const enRetard = new Set();
+let listeReglee = null;
+let pointeurBas = 0;   // depuis quand le doigt ou la souris appuie ; sans nouvelles au bout de trois secondes, on n'attend plus
+const gesteEnCours = () => pointeurBas > 0 && (pointeurBas === Infinity || Date.now() - pointeurBas < 3000);
+function occupe(el) {
+  const a = document.activeElement, o = origineGeste;
+  if (el && o && el.contains(o) && gesteEnCours()) return true;
+  if (a && a === listeReglee) return false;   // le choix est fait dans la liste déroulante : plus rien à protéger
+  if (!a || !el || !el.contains(a) || !a.matches(CHAMPS)) return false;
+  if (!o || o === a || !el.contains(o)) return true;
+  const etiquette = o.closest && o.closest("label");
+  return !!etiquette && etiquette.contains(a);
+}
+function rattraper() {
+  if (enRetard.has("vue")) rafraichirOnglet();
+  if (enRetard.has("tableau")) rafraichirTableau();
+  if (enRetard.has("detail")) rafraichirSousVue();
+}
+// Le même espace, à jour : la recherche des prospects se gère seule, celle des rendez-vous garde son champ.
+function rafraichirOnglet() {
+  if (!occupe($("#v-" + ongletActuel)) || (document.activeElement === prospectsUi.champ && !gesteEnCours())) { rendreOnglet(false); return; }
+  enRetard.add("vue");
+  majTete();
+  if (listeRdvUi.redessiner) listeRdvUi.redessiner();
+}
 function rendreOnglet(ouverture) {
+  enRetard.delete("vue");
+  poserPage();
   majTete();
   if (ongletActuel === "aujourdhui") rendreAujourdhui();
   else if (ongletActuel === "prospects") rendreProspects();
@@ -50,13 +101,23 @@ function rendreOnglet(ouverture) {
 const SOUS_TITRES = {
   aujourdhui: () => majuscule(jourTexte(aujourdhui())),
   prospects: () => "",
-  phoning: () => { const q = perimetreActuel(), auj = aujourdhui(), l = tousLesAppels((a) => !a.importe && a.le && isoLocal(new Date(a.le)) === auj && appelDuPerimetre(a, q)); return pluriel(l.length, "appel") + " aujourd'hui, " + pluriel(l.filter((a) => a.issue === "rdv").length, "rendez-vous", "rendez-vous") + (partageActif() && !q.tout && q.cle !== "moi" ? " dans ce périmètre" : ""); },
-  agenda: () => { const l = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "prevu" && r.date >= aujourdhui() && rdvDuPerimetre(r, perimetreActuel())); return l.length ? pluriel(l.length, "rendez-vous à venir", "rendez-vous à venir") : "Aucun rendez-vous à venir"; },
+  // Qui n'encadre pas lit d'abord ses propres chiffres : ses appels, ses rendez-vous.
+  phoning: () => {
+    const q = perimetreActuel(), auj = aujourdhui(), tous = tousLesAppels((a) => !a.importe && a.le && isoLocal(new Date(a.le)) === auj && appelDuPerimetre(a, q)), seul = partageActif() && !estGerant();
+    const miens = seul ? tous.filter((a) => a.uid === monId()) : [], moi = seul && (miens.length > 0 || monPoste() === "teleprospecteur"), l = moi ? miens : tous;
+    return pluriel(l.length, "appel") + " aujourd'hui, " + pluriel(l.filter((a) => a.issue === "rdv").length, "rendez-vous", "rendez-vous") + (moi ? "" : seul ? ", toute l'équipe" : partageActif() && !q.tout && q.cle !== "moi" ? " dans ce périmètre" : "");
+  },
+  agenda: () => {
+    const com = estGerant() ? null : monCommercial(), l = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "prevu" && r.date >= aujourdhui() && (com ? r.commercial === com.id : rdvDuPerimetre(r, perimetreActuel())));
+    return l.length ? pluriel(l.length, "rendez-vous à venir", "rendez-vous à venir") + (com ? " pour vous" : "") : "Aucun rendez-vous à venir";
+  },
   pilotage: () => (partageActif() ? (estGerant() ? "À jour en direct" : "Vos chiffres, à jour en direct") : "L'activité de cet appareil")
 };
 function majTete() {
   const o = ONGLETS.find((x) => x[0] === ongletActuel), sous = SOUS_TITRES[ongletActuel]();
-  $("#titre-espace").textContent = fr(o[1]);
+  $("#titre-espace").textContent = fr(ongletActuel === "aujourdhui" ? salutation() : o[1]);
+  const t = $("#tuile-espace");
+  if (t.dataset.espace !== ongletActuel) { t.dataset.espace = ongletActuel; t.className = "tuile-espace tuile-ic " + ongletActuel; vider(t).appendChild(icone(o[2])); }
   $("#sous-titre-espace").textContent = fr(sous);
   $("#sous-titre-espace").hidden = !sous;
   // Le choix du périmètre ne se redessine que s'il change : un menu ouvert reste ouvert quand l'équipe envoie ses actions.
@@ -72,35 +133,69 @@ const majBadges = plusTard(() => {
   const r = n(["rappels"]), a = n(["confirmer", "noter", "relancer"]);
   poser("phoning", r, pluriel(r, "rappel") + " à passer");
   poser("agenda", a, pluriel(a, "action") + " en attente");
+  majMenu(taches);
 }, 350);
 
 /* ---------- Les sous-vues : une fiche, un détail, un réglage, par-dessus l'espace en cours ---------- */
-let sousVueActuelle = null;
+let sousVueActuelle = null, origineGeste = null, gesteClavier = false, ouvreurSousVue = null;
+const pileSousVues = [];
+// Ce qui se lit avec la carte reste dans le panneau ; tout le reste s'ouvre dans le tiroir, la liste gardant sa place.
+const AVEC_LA_CARTE = /^(creations|creation:|terrain|secteurs|filtres|perimetre)/;
+function placerSousVue(cle) {
+  const el = $("#sous-vue"), tiroir = GRAND.matches && (!AVEC_LA_CARTE.test(cle || "") || (cle === "filtres" && !$("#tableau").hidden)), hote = tiroir ? $("#app") : $(".vues");
+  if (el.parentNode !== hote) hote.appendChild(el);
+  el.classList.toggle("tiroir", tiroir);
+  $("#app").dataset.tiroir = tiroir ? "oui" : "non";
+  $("#panneau").classList.toggle("detail", !tiroir);
+  $(".vues").classList.toggle("sous-ouverte", !tiroir);
+  return tiroir;
+}
 function ouvrirSousVue(construire, cle) {
   const el = $("#sous-vue"), deja = !el.hidden;
+  if (deja && sousVueActuelle && sousVueActuelle.cle !== cle) {
+    // Une création touchée sur la carte, puis sa fiche une fois ajoutée : « Retour » ramène à la liste des créations.
+    if (/^creation:/.test(sousVueActuelle.cle) && /^(fiche|creation):/.test(cle)) { /* elle prend la place de la précédente */ }
+    else if ((origineGeste && el.contains(origineGeste)) || (sousVueActuelle.cle === "creations" && /^creation:/.test(cle))) { pileSousVues.push(Object.assign({}, sousVueActuelle, { haut: el.scrollTop })); if (pileSousVues.length > 8) pileSousVues.shift(); }
+    else pileSousVues.length = 0;
+  } else if (!deja) pileSousVues.length = 0;
+  if (GRAND.matches && AVEC_LA_CARTE.test(cle || "")) { if ($("#app").dataset.page === "oui") montrerOnglet("prospects"); else if (cle !== "filtres") fermerTableau(); }
   sousVueActuelle = { construire, cle };
-  $("#panneau").classList.add("detail");
+  if (!deja) ouvreurSousVue = document.activeElement;
+  const tiroir = placerSousVue(cle);
   dessinerSousVue(false);
   el.hidden = false;
-  $(".vues").classList.add("sous-ouverte");
-  if (!deja) anim.entree(el, { x: 18 });
-  feuille.monter("moitie");
+  if (!deja) anim.entree(el, { x: tiroir ? 46 : 18 });
+  // Sur téléphone, ce qui se lit avec la carte s'ouvre à mi-hauteur ; un message ou un rendez-vous prend toute la feuille.
+  if (AVEC_LA_CARTE.test(cle || "") || (ongletActuel === "prospects" && /^fiche:/.test(cle || ""))) feuille.monter("moitie"); else feuille.ouvrirEnGrand();
+  // Au clavier, le détail prend la main ; en le fermant, on revient à la ligne d'où l'on vient.
+  if (gesteClavier && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  majBadges();
+}
+// Revenir au détail d'avant, sinon refermer.
+function retourSousVue() {
+  const x = pileSousVues.pop();
+  if (!x) { fermerSousVue(); return; }
+  sousVueActuelle = x;
+  placerSousVue(x.cle);
+  dessinerSousVue(false);
+  $("#sous-vue").scrollTop = x.haut || 0;
 }
 function dessinerSousVue(garderDefilement) {
   const el = $("#sous-vue"), s = sousVueActuelle;
+  enRetard.delete("detail");
   if (!s) return;
-  const haut = el.scrollTop, a = document.activeElement, cle = a && el.contains(a) && a.dataset ? a.dataset.k : null;
+  const haut = el.scrollTop, remettre = garderFocus(el);
   vider(el);
-  el.appendChild(h("button", { class: "btn btn-texte btn-petit retour", type: "button", onclick: () => fermerSousVue() }, icone("fleche"), "Retour"));
+  el.appendChild(h("div", { class: "tete-sous-vue" }, h("button", { class: "btn btn-texte btn-petit retour", type: "button", onclick: () => retourSousVue() }, icone("fleche"), "Retour"),
+    h("button", { class: "btn btn-rond btn-petit fermer-tiroir", type: "button", "aria-label": "Fermer le détail", onclick: () => fermerSousVue() }, icone("croix"))));
   s.construire(el);
   el.scrollTop = garderDefilement ? haut : 0;
-  if (cle) { const x = $$("[data-k]", el).find((y) => y.dataset.k === cle); if (x) x.focus({ preventScroll: true }); }
+  remettre();
 }
 function rafraichirSousVue() {
   const el = $("#sous-vue");
   if (!sousVueActuelle || el.hidden) return;
-  const a = document.activeElement;
-  if (a && el.contains(a) && a.matches("input:not([type=checkbox]):not([type=radio]), textarea, select")) return;
+  if (occupe(el)) { enRetard.add("detail"); return; }
   dessinerSousVue(true);
 }
 function fermerSousVue(instantane) {
@@ -109,11 +204,16 @@ function fermerSousVue(instantane) {
   // Quitter « Autour de moi » arrête le suivi de la position.
   if (sousVueActuelle && sousVueActuelle.cle === "terrain") { arreterSuivi(); carte.montrerPosition(null); }
   sousVueActuelle = null;
+  pileSousVues.length = 0;
+  $("#app").dataset.tiroir = "non";
   $("#panneau").classList.remove("detail");
   $(".vues").classList.remove("sous-ouverte");
+  feuille.refermer();
   if (instantane) { el.hidden = true; vider(el); return; }
+  const o = gesteClavier && el.contains(document.activeElement) ? ouvreurSousVue : null, d = o && o.dataset ? o.dataset : {};
   anim.sortie(el, { x: 14 }).then(() => { if (!sousVueActuelle) { el.hidden = true; vider(el); } });
   rendreOnglet(false);
+  if (o) { const x = o.isConnected ? o : d.id || d.k ? $$(d.id ? ".vues [data-id]" : ".vues [data-k]").find((y) => (d.id ? y.dataset.id === d.id : y.dataset.k === d.k)) : null; if (x) x.focus({ preventScroll: true }); }
 }
 
 /* ---------- Petits éléments communs ---------- */
@@ -132,18 +232,27 @@ function compter(cle) {
 }
 function basculer(liste, valeur) { const i = liste.indexOf(valeur); if (i >= 0) liste.splice(i, 1); else liste.push(valeur); }
 /* ---------- L'espace Prospects ---------- */
-const prospectsUi = { pret: false, rouleau: null, legende: null, indic: null, champ: null, filtres: null, reste: null };
+const prospectsUi = { pret: false, rouleau: null, legende: null, indic: null, champ: null, filtres: null, reste: null, demande: "" };
 let listeMax = 50;
 function rendreProspects() {
-  const v = $("#v-prospects"), f = etat.filtres, u = prospectsUi;
+  const v = $("#v-prospects"), u = prospectsUi;
   if (v.hidden) return;
+  // La même demande garde sa place : un appel noté ici ou par un collègue ne remonte pas la liste. Un autre filtre repart du haut.
+  const demande = JSON.stringify([etat.filtres, etat.tri, etat.zone && [etat.zone.type, etat.zone.km, etat.zone.minutes, etat.zone.lieu]]);
+  const haut = demande === u.demande ? v.scrollTop : 0, remettre = garderFocus(v);
+  u.demande = demande;
+  dessinerProspects(v, etat.filtres, u);
+  if (v.scrollTop !== haut) v.scrollTop = haut;
+  remettre();
+}
+function dessinerProspects(v, f, u) {
   if (!u.pret) {
     vider(v);
     u.rouleau = h("span", { class: "rouleau" });
     u.legende = h("p", { class: "aide" });
     u.indic = h("div", { class: "indic" });
     u.champ = h("input", { class: "saisie", type: "search", placeholder: "Nom, activité, ville, dirigeant, SIREN", "aria-label": "Chercher dans les prospects" });
-    u.champ.addEventListener("input", plusTard(() => { etat.filtres.texte = u.champ.value; listeMax = 50; recalculer(); }, 180));
+    quandRecherche(u.champ, () => etat.filtres.texte || "", (t) => { etat.filtres.texte = t; listeMax = 50; recalculer(); });
     u.filtres = h("button", { class: "btn", type: "button", "data-k": "filtres", onclick: ouvrirFiltres });
     u.reste = h("div", { style: { display: "grid", gap: "14px" } });
     ajouter(v, [h("div", { class: "entete-prospects" }, h("div", { class: "entete-compte" }, h("div", { class: "grand-chiffre" }, u.rouleau), u.legende), u.indic), h("div", { class: "recherche-collee" }, u.champ, u.filtres), u.reste]);
@@ -162,10 +271,8 @@ function rendreProspects() {
   vider(u.filtres).append(icone("filtre"), ...(n ? [document.createTextNode(String(n))] : []));
   u.filtres.setAttribute("aria-label", n ? "Filtres (" + n + ")" : "Tous les filtres");
   u.filtres.setAttribute("aria-pressed", String(n > 0));
-  const r = u.reste, actif = document.activeElement, cleFocus = actif && r.contains(actif) && actif.dataset ? actif.dataset.k : null;
-  const defile = $(".defile", r), aGauche = defile ? defile.scrollLeft : 0;
+  const r = u.reste, defile = $(".defile", r), aGauche = defile ? defile.scrollLeft : 0;
   vider(r);
-  if (cleFocus) requestAnimationFrame(() => { const x = $$("[data-k]", r).find((y) => y.dataset.k === cleFocus); if (x) x.focus({ preventScroll: true }); });
   // Les choix rapides, sur une rangée qui défile : les filtres courants, les vues enregistrées, les créations récentes.
   const changer = (fn) => () => { fn(); listeMax = 50; recalculer(); };
   const proches = tranchesDuFichier().filter((x) => (rangTemps(x) ?? 999) < 30);
@@ -324,85 +431,6 @@ function plie(titre, resume, contenu) {
     h("div", { style: { display: "grid", gap: "8px", marginTop: "8px" } }, contenu));
   d.addEventListener("toggle", () => { if (d.open) plisOuverts.add(titre); else plisOuverts.delete(titre); });
   return d;
-}
-
-/* ---------- La fiche d'une entreprise ---------- */
-function ouvrirFiche(p) { ouvrirSousVue((el) => construireFiche(el, p), "fiche:" + p.id); }
-function campagneDuProspect(p) { return etat.campagnes.find((c) => ensembleCampagne(c).has(p.id)) || null; }
-function construireFiche(el, p) {
-  const e = etatDe(p);
-  const lien = (href, ic, texte, externe) => h("a", { class: "btn btn-petit", href, target: externe ? "_blank" : null, rel: externe ? "noopener" : null }, icone(ic), texte);
-  const notes = h("textarea", { class: "saisie", placeholder: "Ce qu'il faut retenir de l'appel ou de la visite", "aria-label": "Note" });
-  notes.value = e.note || "";
-  notes.addEventListener("input", plusTard(() => changerEtat(p, { note: notes.value.trim() }), 500));
-  const rappel = h("input", { class: "saisie", type: "date", value: e.rappel || "", "aria-label": "Date du rappel" });
-  rappel.addEventListener("change", () => changerEtat(p, { rappel: rappel.value }));
-  const rappelHeure = h("input", { class: "saisie", type: "time", step: 300, value: e.rappelHeure || "", "aria-label": "Heure du rappel" });
-  rappelHeure.addEventListener("change", () => { changerEtat(p, { rappelHeure: rappelHeure.value }); if (rappelHeure.value) demanderNotifications(); });
-  const pris = verrouDe(p.id);
-  const c = campagneDuProspect(p);
-  const choisir = (code) => {
-    if (code === "rdv") { ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "", note: notes.value.trim() }); return; }
-    if (["injoignable", "rappeler", "refus", "opposition"].includes(code)) {
-      const annuler = noterAppel(p, code, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "", rappel: rappel.value, rappelHeure: rappelHeure.value, note: notes.value.trim() });
-      toast(statutDe(code).nom + " : appel noté.", null, { texte: "Annuler", fn: annuler });
-    }
-    else changerEtat(p, { statut: code, rappel: "" });
-  };
-  const statuts = h("div", { class: "statuts", role: "group", "aria-label": "Statut" }, STATUTS.map((s) => h("button", { type: "button", "data-k": "s:" + s.code, "aria-pressed": String((e.statut || "") === s.code), onclick: () => choisir(s.code) },
-    h("i", { style: { background: "var(" + s.var + ")" } }), s.nom)));
-  const precision = { fichier: "Position de l'établissement, donnée par le fichier", adresse: "Placée à son adresse (IGN)", commune: "Placée au centre de sa commune (IGN)", "": "Pas encore placée sur la carte" }[p.geo || ""];
-  const d = distanceCentre(p);
-  const rdvs = rdvsDuProspect(p);
-  const appels = (e.appels || []).slice(-8).reverse();
-  ajouter(el, [
-    h("div", { class: "entete-vue fiche" }, h("div", { class: "fiche-tete" }, h("div", null, h("h2", null, nomAffiche(p)),
-      p.enseigne && normaliser(p.enseigne) !== normaliser(p.nom) ? h("p", { class: "aide" }, nomLisible(p.nom)) : null,
-      h("p", { class: "aide" }, [p.activite, p.ville].filter(Boolean).join(", "))), notePriorite(p, 54)),
-      e.statut ? h("div", { class: "actions" }, pastilleStatut(e.statut)) : null),
-    pris ? h("div", { class: "alerte rouge" }, icone("verrou"), h("p", null, pris.nom + " appelle cette entreprise en ce moment.")) : null,
-    blocCoordonnees(p, { mail: true }),
-    blocConseil(p),
-    h("div", { class: "liens-fiche" },
-      h("button", { class: "btn btn-petit", type: "button", onclick: () => ouvrirPriseRdv(p, { campagne: c ? c.id : "", par: c ? (c.attribution[p.id] || "") : "" }) }, icone("calendrier"), "Prendre un RDV"),
-      p.site ? lien(/^https?:/i.test(p.site) ? p.site : "https://" + p.site, "site", "Site", true) : null,
-      p.lat !== null ? h("button", { class: "btn btn-petit", type: "button", onclick: () => carte.allerA(p, 16) }, icone("carte"), "Sur la carte") : null),
-    h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Statut"), statuts,
-      e.statut === "rappeler" ? h("div", { class: "champ" }, h("span", null, "À rappeler le"), h("div", { class: "rappel-quand" }, rappel, rappelHeure)) : null),
-    blocAttribution(p),
-    h("label", { class: "champ" }, h("span", null, "Note"), notes),
-    blocReponses(e),
-    rdvs.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Rendez-vous"), h("div", { class: "groupe-liste" }, rdvs.map((r) => {
-      const com = commercialDe(r.commercial);
-      return h("button", { class: "ligne", type: "button", onclick: () => ouvrirRdvFiche(r) }, icone("calendrier"),
-        h("span", null, majuscule(jourTexte(r.date)) + ", " + heureTexte(minutesDe(r.heure)) + (com ? ", avec " + com.nom : "")), h("span", { class: "fin" }, r.statut === "fait" ? "Fait" : "", icone("chevron")));
-    }))) : null,
-    appels.length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Derniers appels"), h("div", { class: "groupe-liste" }, appels.map((a) => {
-      const k = campagneDe(a.campagne), dt = new Date(a.le);
-      return h("div", { class: "ligne" }, h("i", { style: { width: "9px", height: "9px", borderRadius: "50%", flex: "none", background: "var(" + statutDe(a.issue).var + ")" } }),
-        h("span", { class: "personne-texte" }, h("span", null, statutDe(a.issue).nom), h("small", null, majuscule(jourTexte(isoLocal(dt))) + " à " + heureTexte(dt.getHours() * 60 + dt.getMinutes())
-          + (a.par ? ", par " + a.par : "") + (k ? ", campagne " + k.nom : ""))));
-    }))) : null,
-    blocAnnuaire(p),
-    h("dl", { class: "infos" },
-      p.dirigeant ? [h("dt", null, "Dirigeant"), h("dd", null, p.dirigeant + (p.qualite ? ", " + p.qualite.toLowerCase() : ""))] : null,
-      p.creation ? [h("dt", null, p.aVenir ? "Démarre le" : "Créée le"), h("dd", null, dateTexte(p.creation) + (p.aVenir ? " (date de début d'activité déclarée, à venir)" : p.mois !== null ? " (" + (p.mois < 1 ? "ce mois-ci" : p.mois < 24 ? "il y a " + pluriel(p.mois, "mois", "mois") : "il y a " + Math.floor(p.mois / 12) + " ans") + ")" : ""))] : null,
-      p.tempsRoute ? [h("dt", null, "Temps de route"), h("dd", null, p.tempsRoute + ", depuis le centre de la recherche du fichier")] : null,
-      p.naf ? [h("dt", null, "Activité"), h("dd", null, (p.activite ? p.activite + ", " : "") + "NAF " + p.naf)] : null,
-      p.effectif ? [h("dt", null, "Effectif"), h("dd", null, p.effectif)] : null,
-      p.adresse || p.ville ? [h("dt", null, "Adresse"), h("dd", null, adresseDe(p))] : null,
-      d !== null ? [h("dt", null, "Distance"), h("dd", null, fmt1.format(d) + " km du centre de la zone, à vol d'oiseau")] : null,
-      p.siren ? [h("dt", null, "SIREN"), h("dd", { class: "chiffres" }, p.siren + (p.siret ? ", SIRET " + p.siret : ""))] : null,
-      p.signes ? [h("dt", null, "Signes repérés"), h("dd", null, p.signes)] : null,
-      p.source ? [h("dt", null, "Coordonnées"), h("dd", null, p.source)] : null,
-      c ? [h("dt", null, "Campagne"), h("dd", null, c.nom + (c.attribution[p.id] ? ", liste de " + c.attribution[p.id] : ""))] : null,
-      e.groupe ? [h("dt", null, "Secteur"), h("dd", null, e.groupe)] : null,
-      [h("dt", null, "Position"), h("dd", null, precision)],
-      [h("dt", null, "Fichier"), h("dd", null, p.origines.join(", "))]),
-    raisonsDe(p).length ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Priorité " + p.niveau + ", " + p.score + " sur 100"),
-      h("ul", { class: "raisons" }, raisonsDe(p).map((r) => h("li", null, r.texte + (r.preuve ? " (" + r.preuve + ")" : "") + "."))),
-      h("p", { class: "aide" }, analyse().confiance ? "La note part de règles simples (ancienneté, enseigne, salariés, téléphone), corrigées par les " + pluriel(analyse().base.n, "appel") + " de l'équipe." : "La note suit des règles simples. Elle se corrigera avec les résultats dès que l'équipe aura assez d'appels.")) : null
-  ]);
 }
 
 /* ---------- Le réglage de la zone, sous la barre de la carte ---------- */

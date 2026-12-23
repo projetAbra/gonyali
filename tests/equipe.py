@@ -51,6 +51,8 @@ class FauxSupabase:
         self.journal = []
         self.refus_jeton = set()
         self.refus_passerelle = 0   # prochains appels refusés comme par une passerelle (403 sans code)
+        self.refus_de = None        # à qui : une personne, sinon tout le monde
+        self.refus_sur = None       # et sur quoi : l'envoi et la vérification qui le suit, par exemple ; sinon tout
         self.lectures_ics = 0       # agendas publiés lus par le serveur
         self.refus_encadrement = [] # objets d'encadrement refusés à un membre qui n'encadre pas
 
@@ -143,7 +145,7 @@ class FauxSupabase:
         uid = self.uid(entetes)
         if not uid:
             return 401, {"code": "PGRST301", "message": "JWT expired"}
-        if self.refus_passerelle:
+        if self.refus_passerelle and self.refus_de in (None, uid) and (not self.refus_sur or nom in self.refus_sur):
             self.refus_passerelle -= 1
             self.journal.append(("refus", nom))
             return 403, {"message": "Forbidden"}
@@ -525,7 +527,7 @@ def creer_espace(page, url, nom_espace="Équipe essai"):
 
 def aller_aux_prospects(page):
     """L'outil s'ouvre sur la page du jour : les scénarios partent de la liste des prospects."""
-    expect(page.locator("#o-aujourdhui")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#o-aujourdhui")).to_have_attribute("aria-current", "page")
     page.locator("#o-prospects").click()
     expect(page.locator("#v-prospects .grand-chiffre")).to_be_visible()
 
@@ -768,7 +770,8 @@ def main():
         # 14. La semaine, puis la tournée de prospection sur un jour libre.
         va.get_by_role("group", name="Vue de l'agenda").get_by_role("button", name="Semaine").click()
         try:
-            expect(va.locator(".semaine .jour-semaine").first).to_be_visible(timeout=5000)
+            expect(va.locator(".calendrier .jour-heures").first).to_be_visible(timeout=5000)
+            expect(va.locator(".calendrier .jour-heures")).to_have_count(5)
         except AssertionError:
             a.screenshot(path="/tmp/semaine-echec.png")
             print("ÉTAT AGENDA :", va.inner_text()[:1200], "\nSOUS-VUE :", a.locator("#sous-vue").is_visible(), "\nERREURS :", erreurs)
@@ -838,10 +841,10 @@ def main():
             o = faux.objets.get((next(iter(faux.espaces)), "etat", pid)) if pid else None
             return o and o["donnees"].get("statut")
 
-        faux.refus_passerelle = 2
+        faux.refus_passerelle, faux.refus_de, faux.refus_sur = 2, faux.users["serhat@exemple.fr"]["id"], ("envoyer", "mes_espaces_liste")
         changer_statut(a, sva, "ESSAI 07")
         a.wait_for_function("() => document.querySelector('#b-equipe').dataset.etat === 'erreur'", timeout=15000)
-        assert ("refus", "mes_espaces_liste") in faux.journal or ("refus", "envoyer") in faux.journal, faux.journal[-6:]
+        assert ("refus", "envoyer") in faux.journal and ("refus", "mes_espaces_liste") in faux.journal, faux.journal[-6:]
         for _ in range(60):
             if statut_serveur("ESSAI 07") == "rappeler":
                 break

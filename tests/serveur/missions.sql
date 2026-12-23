@@ -62,6 +62,12 @@ begin
   perform public.choisir_mon_poste(e, 'teleprospecteur');
   perform set_config('test.uid', o::text, false);
   perform public.placer_membre(e, t, tr);
+  -- Lui écrit un message et note ce qu'il a lu : ce ne sont pas des objets d'encadrement.
+  perform set_config('test.uid', t::text, false);
+  j := public.envoyer(e, jsonb_build_array(pg_temp.obj('message', 'm1', '{"texte":"Bonjour","fil":"bu"}'), pg_temp.obj('lu', t::text, '{"fils":{"bu":"2026-12-23"},"vues":{}}')));
+  assert (j ->> 'n')::int = 2 and (j ->> 'refuses')::int = 0, 'message refusé : ' || j::text;
+  perform set_config('test.uid', o::text, false);
+  assert (select count(*) from public.objets x where x.espace = e and x.type in ('message', 'lu')) = 2, 'message non gardé';
   perform pg_temp.refuse(format('select public.equipes_manager(%L, %L, %L)', e, t, array[tr]));
   perform pg_temp.refuse(format('select public.equipes_manager(%L, %L, %L)', e, o, array[tr, tk]));
   j := public.envoyer(e, jsonb_build_array(pg_temp.obj('campagne', 'r1', jsonb_build_object('nom', 'Rouen', 'equipe', tr)),

@@ -149,7 +149,12 @@ def main():
         sva.locator(".lien-rdv").first.click()
         expect(sva.get_by_role("heading", name="Passation au commercial")).to_be_visible()
         expect(sva.get_by_label("Besoin exprimé")).to_have_value("Fibre pour la boutique")
-        sva.get_by_role("group", name="État du rendez-vous").get_by_role("button", name="Fait").click()
+        # Un rendez-vous à venir se reporte ou s'annule ; il ne se note qu'à partir du jour même.
+        etat_rdv = sva.get_by_role("group", name="État du rendez-vous")
+        expect(etat_rdv.get_by_role("button", name="Reporter")).to_be_visible()
+        expect(etat_rdv.get_by_role("button", name="Tenu")).to_have_count(0)
+        sva.get_by_label("Date", exact=True).fill(__import__("datetime").date.today().isoformat())
+        etat_rdv.get_by_role("button", name="Tenu").click()
         sva.get_by_role("group", name="Qualité du rendez-vous").get_by_role("button", name="Pas qualifié").click()
         sva.get_by_role("group", name="Ce qui manquait").get_by_role("button", name="Décideur absent").click()
         eq.envoye(a)

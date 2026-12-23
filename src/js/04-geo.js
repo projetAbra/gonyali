@@ -65,14 +65,13 @@ async function geocoderProspect(p) {
 
 // La zone atteinte en voiture en N minutes (isochrone de l'IGN, réseau routier de la BD TOPO).
 async function isochrone(lat, lon, minutes) {
-  let derniere = null;
   for (const res of ["bdtopo-valhalla", "bdtopo-pgr"]) {
     try {
       const j = await lireJson(IGN + "/navigation/isochrone?resource=" + res + "&point=" + lon + "," + lat + "&costType=time&costValue=" + minutes
         + "&timeUnit=minute&profile=car&direction=departure&geometryFormat=geojson", 25000);
       const g = j.geometry;
       if (g && (g.type === "Polygon" || g.type === "MultiPolygon")) return g;
-    } catch (e) { derniere = e; }
+    } catch (e) { /* on essaie la suivante */ }
   }
   throw new Error("Le calcul du temps de route de l'IGN ne répond pas pour l'instant. Réessayez dans un instant, ou tracez un rayon.");
 }
@@ -135,15 +134,6 @@ function boiteGeometrie(g) {
   polys.forEach((p) => (p[0] || []).forEach((c) => { b[0] = Math.min(b[0], c[1]); b[1] = Math.min(b[1], c[0]); b[2] = Math.max(b[2], c[1]); b[3] = Math.max(b[3], c[0]); }));
   return b;
 }
-// Distance d'un point à un segment, en km (projection locale, suffisante à l'échelle d'une tournée).
-function distanceSegment(p, a, b) {
-  const kx = 111.32 * Math.cos(p[0] * Math.PI / 180), ky = 110.574;
-  const ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky, bx = (b[1] - p[1]) * kx, by = (b[0] - p[0]) * ky;
-  const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
-  const t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
-  return Math.hypot(ax + t * dx, ay + t * dy);
-}
-
 // L'ordre de passage le plus court entre un départ et une arrivée fixes : plus proche voisin, puis 2-opt.
 function ordreCourt(points, ouvert) {
   const n = points.length;

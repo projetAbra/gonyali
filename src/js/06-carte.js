@@ -100,7 +100,7 @@ const carte = {
   },
   marges() {
     const large = window.innerWidth > 1000;
-    return large ? { paddingTopLeft: [largeurPrise() + 18, 80], paddingBottomRight: [70, 70], maxZoom: 14 } : { paddingTopLeft: [20, 130], paddingBottomRight: [20, Math.round(window.innerHeight * .45)], maxZoom: 14 };
+    return large ? { paddingTopLeft: [largeurPrise() + 18, 80], paddingBottomRight: [largeurTiroir() + 70, 70], maxZoom: 14 } : { paddingTopLeft: [20, 130], paddingBottomRight: [20, Math.round(window.innerHeight * .45)], maxZoom: 14 };
   },
   // L'onde radar de la vague : un cercle qui s'élargit et s'efface.
   anneau(centre) {
@@ -130,7 +130,7 @@ const carte = {
     const z = Math.max(this.map.getZoom(), zoom || 14);
     const large = window.innerWidth > 1000;
     // Le prospect au milieu de la partie visible de la carte : à droite du panneau sur ordinateur, au-dessus de la feuille sur téléphone.
-    const pt = this.map.project([p.lat, p.lon], z).subtract(large ? [Math.round(largeurPrise() / 2), 0] : [0, -Math.round(window.innerHeight * .24)]);
+    const pt = this.map.project([p.lat, p.lon], z).subtract(large ? [Math.round((largeurPrise() - largeurTiroir()) / 2), 0] : [0, -Math.round(window.innerHeight * .24)]);
     const cible = this.map.unproject(pt, z);
     const texte = p.titre || null;
     if (REDUIT) { this.map.setView(cible, z); this.signaler(p, texte); return; }
@@ -346,7 +346,9 @@ const carte = {
 };
 
 // La largeur que le rail et le panneau prennent à gauche de la carte, en pixels.
-function largeurPrise() { const p = $("#panneau"); return p && $("#app").dataset.espace !== "pilotage" ? Math.round(p.getBoundingClientRect().right) : 522; }
+// Ce que le panneau couvre de la carte, à gauche ; et ce que le tiroir en couvre, à droite.
+function largeurPrise() { const p = $("#panneau"), m = $("#plan"); return p && m && $("#app").dataset.page !== "oui" ? Math.max(0, Math.round(p.getBoundingClientRect().right - m.getBoundingClientRect().left)) : 444; }
+function largeurTiroir() { const t = $("#sous-vue"), m = $("#plan"); return t && m && !t.hidden && t.classList.contains("tiroir") ? Math.max(0, Math.round(m.getBoundingClientRect().right - t.getBoundingClientRect().left)) : 0; }
 
 function nomsDeGroupes() {
   const s = new Set();

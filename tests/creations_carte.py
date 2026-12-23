@@ -152,7 +152,7 @@ def essai(page, url, mobile, site):
     expect(sv.locator("a[href^='tel:0231000']").first).to_have_text(re.compile(r"02 31 00 00 1\d"))
     expect(sv.locator("dl.infos")).to_contain_text(re.compile(r"Liste RGE de l.ADEME"))
     sv.get_by_role("button", name="Retour").click()
-    page.locator("[data-k=entree-creations]" if mobile else "#b-creations").click()
+    expect(sv.get_by_role("heading", name="Créations récentes")).to_be_visible()   # la fiche s'était ouverte par-dessus la liste
     sv.get_by_label("Avec un téléphone").uncheck()
 
     # Un clic sur une étincelle de la carte ouvre sa fiche ; on l'ajoute aux prospects.
@@ -174,12 +174,7 @@ def essai(page, url, mobile, site):
     expect(sv.locator(".statuts")).to_be_visible()
 
     # Toutes celles de l'écran, d'un coup : trop nombreuses d'abord, puis seulement les nouvelles.
-    # Sur téléphone, le panneau couvre la carte : on revient aux créations par l'onglet Prospects.
-    if mobile:
-        sv.get_by_role("button", name="Retour").click()
-        page.locator("[data-k=entree-creations]").click()
-    else:
-        page.locator("#b-creations").click()
+    sv.get_by_role("button", name="Retour").click()   # la fiche a pris la place de la création : on revient à la liste
     expect(sv.get_by_role("heading", name="Créations récentes")).to_be_visible()
     base.deplier(page, mobile)
     sv.get_by_role("button", name=re.compile("Ajouter celles de l.écran")).click()

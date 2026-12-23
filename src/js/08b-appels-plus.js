@@ -228,6 +228,15 @@ const rappelsSignales = new Set();
 function demanderNotifications() {
   try { if (window.Notification && Notification.permission === "default") Notification.requestPermission(); } catch (e) { /* rien */ }
 }
+// Le dire tout de suite : dans l'outil et, s'il est en arrière-plan, par une notification du système quand la personne l'a permis.
+function prevenir(texte, bouton, fn, cle) {
+  toast(texte, null, { texte: bouton, fn });
+  try {
+    if (!window.Notification || Notification.permission !== "granted" || document.visibilityState === "visible") return;
+    const n = new Notification(NOM_OUTIL, { body: fr(texte), tag: cle });
+    n.onclick = () => { window.focus(); fn(); n.close(); };
+  } catch (er) { /* un navigateur qui ne sait pas les créer d'ici */ }
+}
 // Un rappel est le mien : je suis le dernier à avoir appelé l'entreprise, ou elle est dans ma liste.
 function rappelPourMoi(p, e) {
   if (!partageActif()) return true;
@@ -246,13 +255,7 @@ function verifierRappels() {
     if (rappelsSignales.has(cle) || !rappelPourMoi(p, e) || verrouDe(p.id)) continue;
     rappelsSignales.add(cle);
     const texte = "Rappel prévu à " + heureTexte(t) + " : " + nomAffiche(p) + (p.contact ? ", demander " + p.contact : "") + ".";
-    toast(texte, null, { texte: "Appeler", fn: () => modeAppels([p], { titre: "Rappel de " + heureTexte(t), campagnePour: () => campagneDuProspect(p) }) });
-    try {
-      if (window.Notification && Notification.permission === "granted" && document.visibilityState !== "visible") {
-        const n = new Notification(NOM_OUTIL, { body: fr(texte), tag: cle });
-        n.onclick = () => { window.focus(); modeAppels([p], { titre: "Rappel de " + heureTexte(t), campagnePour: () => campagneDuProspect(p) }); n.close(); };
-      }
-    } catch (er) { /* rien */ }
+    prevenir(texte, "Appeler", () => modeAppels([p], { titre: "Rappel de " + heureTexte(t), campagnePour: () => campagneDuProspect(p) }), cle);
   }
 }
 function preparerRappels() { setInterval(() => { if (appPrete && !etat.exemple) verifierRappels(); }, 30000); }

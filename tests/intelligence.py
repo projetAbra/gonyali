@@ -93,7 +93,7 @@ def main():
         a = ouvrir(nav, faux, url, mail, mdp, erreurs, "Serhat", **BUREAU)
         va, dlg = a.locator("#v-aujourdhui"), a.locator("#dialogue")
         # 1. La journée s'ouvre sur l'essentiel : le mois face à l'objectif, avec le vrai compte.
-        expect(a.locator("#o-aujourdhui")).to_have_attribute("aria-selected", "true")
+        expect(a.locator("#o-aujourdhui")).to_have_attribute("aria-current", "page")
         instant = va.locator(".instant")
         expect(instant).to_contain_text("Rendez-vous pris en")
         expect(instant.locator(".sur")).to_contain_text("sur 64 visés")
@@ -200,6 +200,7 @@ def main():
         a.locator("#v-prospects .rang").nth(1).click()
         fiche = a.locator("#sous-vue")
         nom = fiche.locator("h2").inner_text()
+        fiche.get_by_role("button", name="Entreprise", exact=True).click()
         fiche.get_by_role("button", name=re.compile("Compléter avec l.annuaire")).click()
         expect(fiche.locator(".annuaire")).to_contain_text("Irène Orvault, présidente")
         expect(fiche.locator(".annuaire")).to_contain_text("468 k€ en 2025, résultat 31 k€")

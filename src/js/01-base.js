@@ -213,6 +213,34 @@ function plusTard(fn, ms) {
   return function () { clearTimeout(t); t = setTimeout(fn, ms); };
 }
 
+// Redessiner une partie sans perdre l'endroit où l'on est au clavier : le même élément est retrouvé par sa clé, sinon par son nom.
+function garderFocus(v) {
+  const a = document.activeElement;
+  if (!a || a === v || !v.contains(a)) return () => {};
+  const { k, id } = a.dataset || {}, nom = a.getAttribute("aria-label") || "", texte = /^(BUTTON|A|SUMMARY)$/.test(a.tagName) ? a.textContent.trim() : "", balise = a.tagName;
+  return () => {
+    const x = a.isConnected ? a : k ? $$("[data-k]", v).find((y) => y.dataset.k === k) : id ? $$("[data-id]", v).find((y) => y.dataset.id === id) : $$(balise, v).find((y) => (nom ? y.getAttribute("aria-label") === nom : !!texte && y.textContent.trim() === texte));
+    if (x && x !== document.activeElement) x.focus({ preventScroll: true });
+  };
+}
+
+// Un champ de date ou d'heure enregistré à la volée : au clavier, il passe par des valeurs impossibles (« 0002 » avant « 2026 »).
+// On attend que ce soit plausible, et fini ; quitter le champ vaut validation.
+function quandDate(champ, fn) {
+  let dernier = champ.value;
+  const poser = () => { const v = champ.value; if (v === dernier || (champ.type === "date" && v && !/^20\d\d-/.test(v))) return; dernier = v; fn(v); };
+  champ.addEventListener("change", plusTard(poser, 600));
+  champ.addEventListener("blur", poser);
+}
+
+// Un champ de recherche : il s'applique à la première pause, ou tout de suite si on le quitte. Sinon, cliquer aussitôt sur un
+// filtre redonnerait au champ son ancienne valeur.
+function quandRecherche(champ, lire, fn) {
+  const poser = () => { if (champ.value !== lire()) fn(champ.value); };
+  champ.addEventListener("input", plusTard(poser, 180));
+  champ.addEventListener("blur", poser);
+}
+
 // L'aura : les bords de l'écran s'illuminent tant qu'un calcul tourne (placement, temps de route, itinéraire).
 const aura = {
   n: 0,
@@ -254,7 +282,7 @@ function dialogue(titre, corps, boutons) {
       document.removeEventListener("keydown", clavier, true);
       // Le dialogue et le voile se cachent chacun à la fin de leur sortie ; le voile reste si la palette s'en sert déjà.
       anim.sortie(d, { echelle: .97 }).then(() => { if (numero === dialogueOuvert) d.hidden = true; });
-      anim.sortie(v).then(() => { if (numero === dialogueOuvert && $("#palette").hidden) v.hidden = true; });
+      anim.sortie(v).then(() => { if (numero === dialogueOuvert && !paletteOuverte) v.hidden = true; });
       if (avant && avant.focus && document.body.contains(avant)) try { avant.focus(); } catch (e) { /* rien */ }
       resoudre(val);
     }

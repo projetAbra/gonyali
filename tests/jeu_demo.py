@@ -165,8 +165,10 @@ def remplir(faux, jours=70):
                         y = r.random()
                         rv["resultat"] = "vendu" if y < .31 else "devis" if y < .58 else "relancer" if y < .78 else "sanssuite"
                         rv["resultatLe"] = iso(dt.datetime.combine(d, dt.time(18, 0), zone))
-                        if rv["resultat"] == "vendu":
+                        if rv["resultat"] == "vendu" or (rv["resultat"] == "devis" and nr % 6):
                             rv["montant"] = r.choice([390, 540, 720, 960, 1280, 1850])
+                        if rv["resultat"] in ("devis", "relancer"):
+                            rv["relance"] = (max(d + dt.timedelta(days=14), auj - dt.timedelta(days=4)) + dt.timedelta(days=nr % 9)).isoformat()
                         if r.random() < .7:
                             q = "bon" if r.random() < .62 else "moyen" if r.random() < .6 else "mauvais"
                             rv["retour"] = {"qualite": q, "raisons": [] if q == "bon" else [r.choice(["Décideur absent", "Pas de besoin", "Infos fausses"])], "commentaire": "", "par": "", "le": iso(le)}

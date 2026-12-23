@@ -67,7 +67,7 @@ def main():
         # 3. Le tableau : tri, cases, statut en lot, export, colonnes.
         vp.get_by_role("button", name="Tableau").click()
         tab = page.locator("#tableau")
-        expect(tab.get_by_role("heading", name="Prospects")).to_be_visible()
+        expect(tab.get_by_role("heading", name="Tableau")).to_be_visible()
         lignes = tab.locator("tbody tr")
         expect(lignes).to_have_count(20)
         tab.get_by_role("button", name="Ville").click()

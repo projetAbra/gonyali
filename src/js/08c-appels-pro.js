@@ -105,7 +105,7 @@ function blocRetour(r) {
   };
   const commentaire = h("input", { class: "saisie", value: x.commentaire || "", placeholder: "Ce qui aurait aidé, en une phrase", "aria-label": "Commentaire du commercial" });
   commentaire.addEventListener("input", plusTard(() => enregistrer({ commentaire: commentaire.value.trim() }), 500));
-  return h("div", { class: "bloc retour-rdv" }, h("h3", { class: "titre-section" }, "Retour du commercial"),
+  return h("section", { class: "etape-rdv retour-rdv" }, h("h3", null, h("i", null, "3"), "Était-il bien qualifié ?"), h("p", { class: "aide" }, "Votre avis va à la personne qui a pris le rendez-vous."),
     h("div", { class: "puces", role: "group", "aria-label": "Qualité du rendez-vous" }, QUALITES_RDV.map(([k, t]) => puce(t, x.qualite === k, () => {
       enregistrer({ qualite: x.qualite === k ? "" : k });
       toast(x.qualite ? "Retour noté : " + t.toLowerCase() + "." : "Retour retiré.");

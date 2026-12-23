@@ -37,14 +37,6 @@ const anim = {
     if (!REDUIT) { if (o.y) vers.y = o.y; if (o.x) vers.x = o.x; if (o.echelle) vers.scale = o.echelle; }
     return new Promise((ok) => G.to(el, Object.assign(vers, { onComplete: () => { G.set(el, { clearProps: "transform,opacity" }); ok(); }, onInterrupt: ok })));
   },
-  // Le pouce du sélecteur glisse sous le segment choisi (segmented-thumb : 8 images, sortie douce).
-  pouce(pouce, bouton, instantane) {
-    if (!pouce || !bouton) return;
-    const x = bouton.offsetLeft, y = bouton.offsetTop;
-    pouce.style.width = bouton.offsetWidth + "px"; pouce.style.height = bouton.offsetHeight + "px";
-    if (!G || instantane || REDUIT) { if (G) G.set(pouce, { x, y }); else pouce.style.transform = "translate(" + x + "px, " + y + "px)"; return; }
-    G.to(pouce, { x, y, duration: f(8), ease: EASE_OUT });
-  },
   // Un compteur à rouleaux : chaque chiffre est une colonne 0 à 9 qui glisse (transform seulement).
   compteur(el, valeur) {
     const texte = fmt.format(valeur);

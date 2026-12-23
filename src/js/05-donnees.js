@@ -575,6 +575,7 @@ async function toutEffacer(garderPartage) {
   idsCampagne.clear();
   // Les vues et les périmètres d'un espace ne passent pas dans un autre.
   vuesEnregistrees = []; territoires = {}; versionTerritoires++; selectionPerimetre = null; reglagesEspace = {};
+  messages.clear(); oublierLus(); lusMessages.depuis = new Date().toISOString();
 }
 
 /* ---------- Les listes annexes : communes prioritaires, entreprises à exclure ---------- */

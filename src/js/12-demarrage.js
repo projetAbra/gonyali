@@ -3,14 +3,18 @@
 
 /* ---------- La feuille glissante (téléphone et tablette) ---------- */
 const feuille = {
-  position: "moitie",
+  position: "moitie", avant: "",
   actif() { return window.matchMedia && window.matchMedia("(max-width: 1000px)").matches; },
   hauteurs() {
     const p = $("#panneau"), H = p.offsetHeight, vh = window.innerHeight;
     // En bas, il reste la poignée et le titre ; au milieu, un peu moins de la moitié de l'écran, barre du bas comprise.
     return { bas: Math.max(0, H - 74), moitie: Math.max(0, H - Math.round(vh * .46)), haut: 0 };
   },
+  // Un détail la monte en entier ; refermé, elle revient où elle était, sauf si on l'a déplacée entre-temps.
+  ouvrirEnGrand() { if (!this.actif() || this.position === "haut") return; const avant = this.position; this.monter("haut"); this.avant = avant || "moitie"; },
+  refermer() { if (!this.avant) return; const p = this.avant; this.position = ""; this.monter(p); },
   monter(pos, instantane) {
+    this.avant = "";
     if (!this.actif()) { $("#panneau").style.removeProperty("--feuille"); return; }
     if (pos === "moitie" && this.position === "haut") return;
     this.position = pos;
@@ -231,7 +235,7 @@ function ouvrirApp(vague) {
     quandChange(majVues);
     appPrete = true;
     app.dataset.espace = ongletActuel;
-    ONGLETS.forEach(([o]) => { const b = $("#o-" + o); b.setAttribute("aria-selected", String(o === ongletActuel)); b.tabIndex = o === ongletActuel ? 0 : -1; $("#v-" + o).hidden = o !== ongletActuel; });
+    ONGLETS.forEach(([o]) => { const b = $("#o-" + o); if (o === ongletActuel) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); $("#v-" + o).hidden = o !== ongletActuel; });
     carte.attenuer(ongletActuel === "agenda" || ongletActuel === "aujourdhui");
   } else app.hidden = false;
   if (!acc.hidden) anim.sortie(acc, { duree: .25 }).then(() => { acc.hidden = true; });
@@ -241,7 +245,7 @@ function ouvrirApp(vague) {
   requestAnimationFrame(() => {
     carte.map.invalidateSize();
     feuille.monter("moitie", true);
-    anim.pouce($("#pouce"), $("#o-" + ongletActuel), true);
+    poserPage();
     majSelectionPerimetre();
     etat.selection = etat.prospects.filter(passe); trier(etat.selection);
     // La carte s'ouvre sur le périmètre en cours (la France pour toute la BU), sinon sur les prospects.
@@ -264,7 +268,7 @@ function majVues(raisons) {
   ajouter(c, [h("b", null, fmt.format(sel.length)), sel.length > 1 ? " prospects" : " prospect", ", ", h("b", null, fmt.format(sel.filter((p) => p.tel).length)), " avec téléphone"]);
   if (r("zone") || r("filtres")) anim.eclat(c);
   if (!$("#b-importer").firstChild) $("#b-importer").replaceChildren(icone("importer"));
-  rendreOnglet(r("ouverture"));
+  if (r("ouverture")) rendreOnglet(true); else rafraichirOnglet();
   rafraichirSousVue();
   reglageZone();
 }
@@ -289,9 +293,13 @@ function ouvrirMenu() {
   vider(m);
   const item = (ic, texte, fn) => h("button", { type: "button", role: "menuitem", onclick: () => { fermerMenu(); fn(); } }, icone(ic), texte);
   const t = THEMES.findIndex((x) => x[0] === theme);
+  const nn = nonLues(), nm = messagesNonLus();
   ajouter(m, [
+    partage.espace && !GRAND.matches ? item("cloche", "Notifications" + (nn ? " (" + fmt.format(nn) + ")" : ""), () => ouvrirNotifications()) : null,
+    partage.espace && !GRAND.matches ? item("bulle", "Messages" + (nm ? " (" + fmt.format(nm) + ")" : ""), () => ouvrirMessages()) : null,
+    partage.espace && !GRAND.matches ? h("hr") : null,
     item("groupe", partage.espace ? "Espace d'équipe : " + partage.espace.nom : "Partager avec l'équipe", () => ouvrirEspace()),
-    partage.espace ? item("horloge", "Activité de l'équipe", () => { montrerOnglet("phoning"); ouvrirActivite(); }) : null,
+    partage.espace ? item("horloge", "Activité de l'équipe", () => ouvrirActivite()) : null,
     partage.espace ? item("groupe", "Organisation : régions, équipes, postes", () => ouvrirOrganisation()) : null,
     h("hr"),
     item("importer", "Importer des fichiers", () => $("#f-import").click()),
@@ -396,24 +404,28 @@ async function effacerTout() {
 }
 
 /* ---------- La recherche rapide (Ctrl K ou ⌘ K) ---------- */
+let paletteOuverte = false;
 function ouvrirPalette() {
   const pal = $("#palette"), v = $("#voile");
-  if (!appPrete || !partageActif() || !pal.hidden) return;
+  if (!appPrete || !partageActif() || paletteOuverte) return;
+  paletteOuverte = true;
   vider(pal);
   const champ = h("input", { type: "search", placeholder: "Un prospect, une action, ou « boulangeries Caen moins de 6 mois »", "aria-label": "Recherche rapide" });
   const ul = h("ul", { role: "listbox" });
   let choix = [], i = 0;
+  // Une action qui se lit sur la carte y ramène d'abord.
+  const surLaCarte = (fn) => () => { if ($("#app").dataset.page === "oui" || !$("#tableau").hidden) montrerOnglet("prospects"); fn(); };
   const actions = [
     estGerant() ? ["Lancer une campagne avec la sélection", "telephone", () => nouvelleCampagne()] : ["Appeler la sélection", "telephone", () => appelerSelection()], ["Ajouter un rendez-vous", "calendrier", () => { montrerOnglet("agenda"); ouvrirPriseRdv(null, {}); }],
     ["La page du jour", "soleil", () => montrerOnglet("aujourdhui")], ["Autour de moi", "viser", () => ouvrirTerrain()], ["Densité sur la carte", "hexagone", () => densite.activer(!densite.actif)], ["Voir l'agenda", "calendrier", () => montrerOnglet("agenda")], ["Voir les campagnes", "telephone", () => montrerOnglet("phoning")],
     ["Importer des fichiers", "importer", () => $("#f-import").click()], ["Exporter la sélection", "exporter", () => exporterSelection()],
-    ["Tracer un rayon", "rayon", () => carte.choisirOutil("rayon")], ["Zone en temps de route", "temps", () => carte.choisirOutil("temps")], ["Tracer au lasso", "lasso", () => carte.choisirOutil("lasso")],
+    ["Tracer un rayon", "rayon", surLaCarte(() => carte.choisirOutil("rayon"))], ["Zone en temps de route", "temps", surLaCarte(() => carte.choisirOutil("temps"))], ["Tracer au lasso", "lasso", surLaCarte(() => carte.choisirOutil("lasso"))],
     ["Effacer la zone", "croix", () => carte.effacerZone()], ["Découper en secteurs", "groupe", () => { montrerOnglet("prospects"); ouvrirSecteurs(); }],
-    ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }],
-    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Copie pour le CRM", "copier", () => ouvrirModeleCrm()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], estGerant() ? ["Objectifs du mois", "graphique", () => ouvrirObjectifs()] : null, ["Activité de l'équipe", "horloge", () => { montrerOnglet("phoning"); ouvrirActivite(); }],
+    ["L'équipe", "groupe", () => ouvrirEquipe()], ["Tous les filtres", "filtre", () => { montrerOnglet("prospects"); ouvrirFiltres(); }], GRAND.matches ? ["Tableau des prospects", "liste", () => { montrerOnglet("prospects"); ouvrirTableau(); }] : null,
+    ["Espace d'équipe", "groupe", () => ouvrirEspace()], ["Organisation de l'espace", "groupe", () => ouvrirOrganisation()], ["Copie pour le CRM", "copier", () => ouvrirModeleCrm()], ["Pilotage", "graphique", () => montrerOnglet("pilotage")], ["Messages", "bulle", () => ouvrirMessages()], ["Notifications", "cloche", () => ouvrirNotifications()], ["Suivi des affaires", "graphique", () => { etat.agenda.vue = "affaires"; montrerOnglet("agenda"); }], ["Semaine", "calendrier", () => { etat.agenda.vue = "semaine"; montrerOnglet("agenda"); }], estGerant() ? ["Objectifs du mois", "graphique", () => ouvrirObjectifs()] : null, ["Activité de l'équipe", "horloge", () => ouvrirActivite()],
     ["Sauvegarder toutes les données", "sauvegarde", () => sauvegarderTout()],
     ["Réinitialiser les filtres", "filtre", () => { etat.filtres = filtresVides(); recalculer(); }]].filter(Boolean);
-  const fermer = () => { document.removeEventListener("keydown", clavier, true); anim.sortie(pal, { y: -6 }).then(() => { pal.hidden = true; }); anim.sortie(v).then(() => { if (!dialogueEstOuvert()) v.hidden = true; }); };
+  const fermer = () => { document.removeEventListener("keydown", clavier, true); paletteOuverte = false; if (pal.contains(document.activeElement)) document.activeElement.blur(); anim.sortie(pal, { y: -6 }).then(() => { if (!paletteOuverte) pal.hidden = true; }); anim.sortie(v).then(() => { if (!dialogueEstOuvert() && !paletteOuverte) v.hidden = true; }); };
   const remplir = () => {
     const q = normaliser(champ.value), mots = q.split(" ").filter(Boolean);
     choix = [];
@@ -425,7 +437,7 @@ function ouvrirPalette() {
         const n = r.creations ? null : compterAvec(filtresDeRecherche(r));
         choix.unshift({ t: (r.creations ? "Créations récentes : " : "Filtrer : ") + r.morceaux.join(", "), s: n === null ? "Sur la carte" : pluriel(n, "prospect"), ic: "filtre", fn: () => appliquerRecherche(r) });
       }
-      etat.prospects.filter((p) => mots.every((m) => p.cherche.includes(m))).slice(0, 6).forEach((p) => choix.push({ t: nomAffiche(p), s: [p.activite, p.ville].filter(Boolean).join(", "), ic: "fiche", fn: () => { montrerOnglet("prospects"); ouvrirFiche(p); carte.allerA(p); } }));
+      etat.prospects.filter((p) => mots.every((m) => p.cherche.includes(m))).slice(0, 6).forEach((p) => choix.push({ t: nomAffiche(p), s: [p.activite, p.ville].filter(Boolean).join(", "), ic: "fiche", fn: () => voirFiche(p) }));
       const communes = {};
       etat.prospects.forEach((p) => { if (p.ville && normaliser(p.ville).includes(q)) { const k = p.cleCommune; communes[k] = communes[k] || { nom: p.ville, cp: p.cp, n: 0 }; communes[k].n++; } });
       Object.keys(communes).slice(0, 4).forEach((k) => choix.push({ t: communes[k].nom + (communes[k].cp ? " (" + communes[k].cp + ")" : ""), s: pluriel(communes[k].n, "prospect"), ic: "cible",
@@ -508,6 +520,7 @@ async function demarrer() {
   await chargerTerritoires();
   await chargerReglagesEspace();
   await chargerObjectifs();
+  await chargerMessages();
   // Des données d'exemple d'une ancienne version : elles s'en vont, l'outil ne s'ouvre qu'avec un espace.
   if (etat.exemple) await toutEffacer(true);
   if (partageActif()) {

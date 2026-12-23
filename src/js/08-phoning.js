@@ -5,7 +5,7 @@
 function rendrePhoning() {
   const v = $("#v-phoning");
   if (v.hidden) return;
-  const haut = v.scrollTop, actif = document.activeElement, cle = actif && v.contains(actif) && actif.dataset ? actif.dataset.k : null;
+  const haut = v.scrollTop, remettre = garderFocus(v);
   vider(v);
   const avecTel = etat.selection.filter((p) => p.tel && !ISSUES_FINALES.includes(etatDe(p).statut)).length;
   const moi = partageActif() ? monNom() : "", q = perimetreActuel();
@@ -46,7 +46,7 @@ function rendrePhoning() {
   // Le direct de l'équipe, en bas : il informe, il ne passe pas devant le travail.
   const direct_ = blocDirect();
   if (direct_) v.appendChild(direct_);
-  if (cle) { const x = $$("[data-k]", v).find((y) => y.dataset.k === cle); if (x) x.focus({ preventScroll: true }); }
+  remettre();
   v.scrollTop = haut;
 }
 

@@ -46,6 +46,11 @@ def main():
         page.locator("#dialogue").get_by_label("Nom").fill("Campagne sauvegardée")
         page.locator("#dialogue").get_by_label("Appelants").fill("Inès")
         page.locator("#dialogue .actions .btn-plein").click()
+        page.locator("#b-messages").click()
+        page.locator('#sous-vue [data-k="fil:bu"]').click()
+        page.locator("#sous-vue").get_by_label("Votre message", exact=True).fill("À garder dans la sauvegarde")
+        page.keyboard.press("Enter")
+        page.locator("#sous-vue").get_by_role("button", name="Fermer le détail").click()   # le tiroir couvre l'en-tête
         page.locator("#b-menu").click()
         with page.expect_download() as d:
             page.get_by_role("menuitem", name="Sauvegarder toutes les données").click()
@@ -64,7 +69,9 @@ def main():
         expect(page.locator("#compteur")).to_contain_text("60 prospects", timeout=10000)
         page.locator("#o-phoning").click()
         expect(page.locator("#v-phoning .campagne")).to_have_count(1)
-        print("Sauvegarde et restauration : OK (60 prospects).")
+        page.locator("#b-messages").click()
+        expect(page.locator('#sous-vue [data-k="fil:bu"]')).to_contain_text("À garder dans la sauvegarde")
+        print("Sauvegarde et restauration : OK (60 prospects, une campagne, un message).")
 
         # 3. Une extraction déposée par un autre outil à la même adresse : proposée au membre connecté, importée d'un geste.
         ctx.close()

@@ -123,6 +123,56 @@ function mesTaches(q) {
   ajoute("saisir", saisir.length, "copier", "À saisir dans le CRM", ouvrirASaisir);
   return l;
 }
+// Ma journée : les mêmes tâches, dans l'ordre où les faire, chacune avec sa raison. Le rang dit par quoi commencer.
+const RAISONS_TACHES = {
+  rappels: (n) => ["Rappeler", (n > 1 ? "Ils attendent" : "Il attend") + " votre appel, à la date convenue."],
+  confirmer: () => ["Confirmer les rendez-vous " + deJour(prochainJourOuvre()), "Un SMS la veille évite les rendez-vous manqués."],
+  noter: (n) => ["Noter " + (n > 1 ? "les résultats" : "le résultat"), "Sans eux, les ventes et les relances se perdent."],
+  relancer: () => ["Relancer", "Un devis ou une promesse dont la date est arrivée."],
+  saisir: (n) => ["Saisir dans le CRM", (n > 1 ? "Ils n'y sont" : "Il n'y est") + " pas encore."],
+  messages: () => ["Répondre", "Des collègues vous ont écrit."],
+  appeler: (n) => ["Appeler", "Encore " + pluriel(n, "appel") + " pour votre objectif du jour."]
+};
+const deJour = (iso) => (iso === ajouterJours(aujourdhui(), 1) ? "de demain" : "de " + jourTexte(iso).split(" ")[0]);
+const ORDRE_TACHES = ["rappels", "confirmer", "noter", "relancer", "messages", "appeler", "saisir"];
+function maJournee(taches) {
+  const l = taches.slice(), m = messagesNonLus();
+  if (m) l.push({ cle: "messages", n: m, fn: () => ouvrirMessages(), urgent: true });
+  const objectif = Math.max(0, ...mesCampagnes().map((c) => c.objectifAppels || 0)), reste = objectif - bilanDuJour(monNom(), monId()).appels;
+  if (objectif && reste > 0 && (!estGerant() || mesCampagnes().length)) { const f = maFile(); if (f.liste.length) l.push({ cle: "appeler", n: reste, fn: () => modeAppels(f.liste, { titre: "Vos appels", campagnePour: f.campagnePour }) }); }
+  l.sort((a, b) => ORDRE_TACHES.indexOf(a.cle) - ORDRE_TACHES.indexOf(b.cle));
+  return h("section", { class: "bloc ma-journee" }, h("h3", { class: "titre-bloc" }, "Ma journée"),
+    l.length ? h("ol", { class: "groupe-liste etapes-jour" }, l.map((x, i) => { const [titre, raison] = (RAISONS_TACHES[x.cle] || (() => [x.texte, ""]))(x.n);
+      return h("li", null, h("button", { class: "etape-jour", type: "button", "data-k": "tache:" + x.cle, onclick: x.fn }, h("i", null, String(i + 1)), h("span", { class: "personne-texte" }, h("b", null, titre), h("small", null, raison)), h("b", { class: "nombre" + (x.urgent ? " urgent" : "") }, fmt.format(x.n)))); }))
+      : h("div", { class: "groupe-liste rien-a-faire" }, h("span", { class: "rond" }, icone("coche")), h("div", null, h("p", { class: "fort" }, "Tout est à jour."), h("p", { class: "aide" }, "Ni rappel, ni rendez-vous à confirmer, ni résultat en attente."))));
+}
+// Quatre chiffres, choisis selon ce que l'on fait. Chacun ouvre l'endroit d'où il vient.
+function chiffresDuJour(q, gerant, com) {
+  const auj = aujourdhui(), l = [], versAgenda = (vue) => () => { etat.agenda.vue = vue; montrerOnglet("agenda"); };
+  const dansQ = (r) => (gerant ? rdvDuPerimetre(r, q) : com ? r.commercial === com.id : true), enCours = etat.rdvs.filter((r) => r.type === "rdv" && r.statut !== "annule" && ["devis", "relancer"].includes(r.resultat) && dansQ(r)), somme = (x) => x.reduce((s, r) => s + (montantDe(r) || 0), 0);
+  const affairesT = tuileChiffre("graphique", "Affaires en cours", fmtEuros.format(somme(enCours)), pluriel(enCours.length, "devis ou relance", "devis et relances"), "--indigo", versAgenda("affaires"));
+  const duJour = etat.rdvs.filter((r) => r.type === "rdv" && r.date === auj && r.statut !== "annule" && dansQ(r)), venir = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "prevu" && r.date > auj && dansQ(r)).length;
+  const rdvsT = tuileChiffre("calendrier", "Rendez-vous du jour", fmt.format(duJour.length), venir ? fmt.format(venir) + " à venir ensuite" : "aucun autre à venir", "--rouge", versAgenda("semaine"));
+  if (com && !gerant) {
+    const mois = moisActuel(), ventes = etat.rdvs.filter((r) => r.commercial === com.id && r.resultat === "vendu" && r.statut !== "annule" && jourDuResultat(r).slice(0, 7) === mois);
+    l.push(rdvsT, affairesT, tuileChiffre("coche", "Vendu en " + nomMois(mois), fmtEuros.format(somme(ventes)), pluriel(ventes.length, "vente"), "--vert", versAgenda("affaires")));
+    const passes = etat.rdvs.filter((r) => r.commercial === com.id && r.type === "rdv" && r.statut === "fait" && r.date >= ajouterJours(auj, -90)), v = passes.filter((r) => r.resultat === "vendu").length;
+    l.push(tuileChiffre("cible", "Une vente pour", v ? fmt1.format(passes.length / v) : "…", v ? "rendez-vous tenus, sur 90 jours" : "pas encore de vente sur 90 jours", "--bleu", versAgenda("liste")));
+    return h("div", { class: "tuiles" }, l);
+  }
+  const nom = monNom(), dansA = (a) => (gerant ? appelDuPerimetre(a, q) : !partageActif() || a.uid === monId() || a.par === nom);
+  const ouvres = joursOuvres(ajouterJours(auj, -16), ajouterJours(auj, -1)).slice(-10), appels = tousLesAppels((a) => !a.importe && a.le && a.le.slice(0, 10) >= ajouterJours(ouvres[0] || auj, -1) && dansA(a)), leJour = (a) => isoLocal(new Date(a.le)), aujA = appels.filter((a) => leJour(a) === auj);
+  const moyenne = (x) => (ouvres.length ? x.filter((a) => ouvres.includes(leJour(a))).length / ouvres.length : 0), joints = aujA.filter((a) => JOINTS.includes(a.issue)).length, pris = aujA.filter((a) => a.issue === "rdv").length;
+  l.push(tuileChiffre("telephone", "Appels aujourd'hui", fmt.format(aujA.length), "d'habitude " + fmt.format(Math.round(moyenne(appels))) + " par jour", "--vert", () => montrerOnglet("phoning")),
+    tuileChiffre("etincelle", "Rendez-vous pris aujourd'hui", fmt.format(pris), "d'habitude " + fmt1.format(moyenne(appels.filter((a) => a.issue === "rdv"))) + " par jour", "--orange", () => montrerOnglet("pilotage")));
+  if (gerant) l.push(rdvsT, affairesT);
+  else {
+    const mois = moisActuel(), duMois = etat.rdvs.filter((r) => r.type === "rdv" && r.creeLe && normaliser(r.prisPar || "") === normaliser(nom || "") && isoLocal(new Date(r.creeLe)).slice(0, 7) === mois);
+    l.push(tuileChiffre("bulle", "Joints aujourd'hui", aujA.length ? pct(joints / aujA.length) : "…", fmt.format(joints) + " sur " + pluriel(aujA.length, "appel"), "--bleu", () => montrerOnglet("pilotage")),
+      tuileChiffre("calendrier", "Vos rendez-vous de " + nomMois(mois), fmt.format(duMois.length), pluriel(duMois.filter((r) => r.resultat === "vendu").length, "devenu une vente", "devenus des ventes"), "--rouge", () => montrerOnglet("pilotage")));
+  }
+  return h("div", { class: "tuiles" }, l);
+}
 function listeTaches(l) {
   return h("div", { class: "groupe-liste taches" }, l.map((x) => h("button", { class: "ligne tache", type: "button", "data-k": "tache:" + x.cle, onclick: x.fn }, icone(x.ic), h("span", null, x.texte),
     h("span", { class: "fin" }, h("b", { class: "nombre" + (x.urgent ? " urgent" : "") }, fmt.format(x.n)), icone("chevron")))));
@@ -192,11 +242,11 @@ function blocRdvsDuJour(l, seul) {
   if (!l.length) return null;
   const m = maintenantMinutes();
   return h("section", { class: "bloc" }, h("div", { class: "tete-bloc" }, h("h3", { class: "titre-bloc" }, pluriel(l.length, "rendez-vous aujourd'hui", "rendez-vous aujourd'hui")), h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => montrerOnglet("agenda") }, "L'agenda")),
-    h("div", { class: "groupe-liste" }, l.slice(0, 6).map((r) => {
+    h("div", { class: "groupe-liste" }, l.slice(0, GRAND.matches ? 4 : 6).map((r) => {
       const com = commercialDe(r.commercial), passe = minutesDe(r.heure) + r.duree < m;
       return h("button", { class: "ligne rdv-jour" + (passe ? " passe" : ""), type: "button", "data-k": "rdv:" + r.id, onclick: () => ouvrirRdvFiche(r) }, h("b", { class: "heure-rdv" }, heureTexte(minutesDe(r.heure))),
         h("span", { class: "personne-texte" }, h("span", null, titreRdv(r)), h("small", null, [r.ville, seul || !com ? "" : "avec " + com.nom].filter(Boolean).join(", "))), h("span", { class: "fin" }, icone("chevron")));
-    })), l.length > 6 ? h("p", { class: "aide" }, "Et " + fmt.format(l.length - 6) + " de plus dans l'agenda.") : null);
+    })), l.length > (GRAND.matches ? 4 : 6) ? h("p", { class: "aide" }, "Et " + fmt.format(l.length - (GRAND.matches ? 4 : 6)) + " de plus dans l'agenda.") : null);
 }
 function blocDirectCourt() {
   if (!partage.espace) return null;
@@ -230,25 +280,21 @@ function rendreAujourdhui() {
   const v = $("#v-aujourdhui");
   if (!v || v.hidden) return;
   const q = perimetreActuel(), gerant = estGerant(), com = monCommercial(), appelle = mesCampagnes().length > 0 || monPoste() === "teleprospecteur";
-  const actif = document.activeElement, cle = actif && v.contains(actif) && actif.dataset ? actif.dataset.k : null, haut = v.scrollTop;
+  const remettre = garderFocus(v), haut = v.scrollTop;
   vider(v);
   if (!etat.prospects.length && !etat.rdvs.length) { v.appendChild(blocDepart()); carte.dessinerJournee(null); return; }
   const taches = mesTaches(q), duJour = rdvsDuJour(q);
-  // Une seule carte noire : celle du métier principal.
+  // Une seule carte noire : celle du métier principal. À côté, par quoi commencer ; dessous, les chiffres, puis le détail.
   const principal = gerant ? instantMois(q) : com ? instantRdv(com) : appelle ? instantAppels() : null;
-  ajouter(v, [principal,
-    com && com.canal !== "distance" && !gerant ? entreeTerrain() : null,
-    taches.length ? h("section", { class: "bloc" }, h("h3", { class: "titre-bloc" }, "À faire"), listeTaches(taches)) : null,
-    gerant ? blocConstats(q, false) : null,
-    gerant ? blocAgences(q) : null,
-    gerant ? blocEquipeDuJour(q) : null,
-    !gerant && appelle ? blocProchains() : null,
-    blocRdvsDuJour(com && !gerant ? duJour.filter((r) => r.date !== aujourdhui() || r !== prochainRdv(com)) : duJour, !!com && !gerant),
-    !gerant ? blocConstats(q, true) : null,
-    com && com.canal !== "distance" && gerant ? entreeTerrain() : null,
-    blocDirectCourt(),
-    h("p", { class: "signature signature-page" }, NOM_OUTIL + ". " + SIGNATURE + ".")]);
-  if (cle) { const x = $$("[data-k]", v).find((y) => y.dataset.k === cle); if (x) x.focus({ preventScroll: true }); }
+  const perso = !!com && !gerant, terrain = com && com.canal !== "distance" ? entreeTerrain() : null, rdvsBloc = blocRdvsDuJour(perso ? duJour.filter((r) => r !== prochainRdv(com)) : duJour, perso);
+  const zone = (classe, enfants) => { const l = enfants.flat().filter(Boolean); return l.length ? h("div", { class: classe }, l) : null; };
+  v.appendChild(h("div", { class: "grille-jour" }, [
+    zone("large", [principal, gerant ? null : terrain]), zone("cote", [maJournee(taches), gerant ? terrain : null, gerant ? rdvsBloc : null]),
+    zone("pleine", [chiffresDuJour(q, gerant, com)]),
+    zone("large", [blocConstats(q, !gerant), !gerant && appelle ? blocProchains() : null, gerant ? blocEquipeDuJour(q) : null]),
+    zone("cote", [gerant ? blocAgences(q) : rdvsBloc, blocDirectCourt()])].filter(Boolean)));
+  v.appendChild(h("p", { class: "signature signature-page" }, NOM_OUTIL + ". " + SIGNATURE + "."));
+  remettre();
   v.scrollTop = haut;
   carte.montrerRdvs(duJour);
 }

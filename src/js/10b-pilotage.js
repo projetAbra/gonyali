@@ -6,8 +6,22 @@
 const pilotageUi = { periode: "30", qui: "", critere: "famille" };
 const PERIODES = [["jour", "Jour"], ["7", "7 jours"], ["30", "30 jours"], ["90", "90 jours"], ["tout", "Tout"]];
 // Les bornes d'une période (« fin » exclue) ; « avant » : la période juste avant, de même longueur.
+// Un mois se compare au même nombre de jours du mois d'avant ; des dates libres, à la même durée juste avant.
+const moisPlus = (mois, n) => { const d = dateLocale(mois + "-01"); return isoLocal(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+function bornes(jour, fin) { return { iso: dateLocale(jour).toISOString(), jour, isoFin: fin ? dateLocale(fin).toISOString() : "", jourFin: fin || "" }; }
 function debutPeriode(k, avant) {
   if (k === "tout") return { iso: "", jour: "", isoFin: "", jourFin: "" };
+  const auj = aujourdhui();
+  if (k.startsWith("mois:")) {
+    const mois = k.slice(5), debut = mois + "-01", suivant = moisPlus(mois, 1), enCours = suivant > auj;
+    if (!avant) return bornes(debut, enCours ? "" : suivant);
+    const avantDebut = moisPlus(mois, -1);
+    return bornes(avantDebut, enCours ? [ajouterJours(avantDebut, Number(auj.slice(8))), debut].sort()[0] : debut);
+  }
+  if (k === "libre") {
+    const de = pilotageUi.de || ajouterJours(auj, -29), a = pilotageUi.a && pilotageUi.a >= de ? pilotageUi.a : auj, n = Math.round((dateLocale(a) - dateLocale(de)) / 864e5) + 1;
+    return avant ? bornes(ajouterJours(de, -n), de) : bornes(de, a >= auj ? "" : ajouterJours(a, 1));
+  }
   const n = k === "jour" ? 1 : Number(k), jour = ajouterJours(aujourdhui(), -(n - 1) - (avant ? n : 0)), fin = avant ? ajouterJours(jour, n) : "";
   return { iso: dateLocale(jour).toISOString(), jour, isoFin: fin ? dateLocale(fin).toISOString() : "", jourFin: fin };
 }
@@ -24,6 +38,21 @@ function perimetrePilotage() {
   if (q.tout) return null;
   return { equipe: true, nomPerimetre: q.nom, commerciaux: new Set(etat.equipe.commerciaux.filter((c) => commercialDuPerimetre(c, q)).map((c) => c.id)),
     appel: (a) => appelDuPerimetre(a, q), rdv: (r) => rdvDuPerimetre(r, q) };
+}
+function nomPeriode() {
+  const k = pilotageUi.periode, p = PERIODES.find((x) => x[0] === k);
+  if (p) return p[1];
+  if (k.startsWith("mois:")) return majuscule(moisTexte(k.slice(5) + "-01"));
+  const d = debutPeriode("libre");
+  return "Du " + dateTexte(d.jour) + " au " + dateTexte(d.jourFin ? ajouterJours(d.jourFin, -1) : aujourdhui());
+}
+// Les mois où il s'est passé quelque chose, un an au plus.
+function moisConnus() {
+  let premier = moisActuel();
+  tousLesAppels((a) => !a.importe && a.le).forEach((a) => { const m = a.le.slice(0, 7); if (m < premier) premier = m; });
+  const l = [];
+  for (let m = moisActuel(), i = 0; i < 12 && m >= premier; i++, m = moisPlus(m, -1).slice(0, 7)) l.push(m);
+  return l;
 }
 function chiffresPilotage(k, avant) {
   const d = debutPeriode(k, avant), auj = aujourdhui(), q = perimetrePilotage();
@@ -68,7 +97,7 @@ function ecart(n, avant, o) {
   if (!avant && !n) return null;
   const v = o.points ? n - avant : avant ? (n - avant) / avant : null;
   if (v === null) return h("small", { class: "ecart" }, "aucun avant");
-  const nul = o.points ? Math.abs(v) < .005 : Math.abs(v) < .01, texte = nul ? "comme avant" : (v > 0 ? "+" : "-") + (o.points ? fmt1.format(Math.abs(v) * 100) + " points" : fmtPct.format(Math.abs(v)));
+  const nul = o.points ? Math.abs(v) < .005 : Math.abs(v) < .01, texte = nul ? "comme avant" : (v > 0 ? "+" : "-") + (o.points ? fmt1.format(Math.abs(v) * 100) + (Math.abs(v) * 100 < 2 ? " point" : " points") : fmtPct.format(Math.abs(v)));
   const z = o.z !== undefined ? o.z : (n - avant) / Math.sqrt(n + avant || 1), net = Math.abs(z) >= seuilNet(1);
   return h("small", { class: "ecart" + (nul || !net ? "" : v > 0 ? " hausse" : " baisse"), title: nul ? null : "Face à la période d'avant." + (net ? "" : " Un écart de cette taille peut venir du hasard.") }, texte);
 }
@@ -85,9 +114,10 @@ function serieJours(x) {
   const auj = aujourdhui(), parJ = {}, parR = {};
   x.appels.forEach((a) => { const j = isoLocal(new Date(a.le)); parJ[j] = (parJ[j] || 0) + 1; });
   x.pris.forEach((r) => { const j = isoLocal(new Date(r.creeLe)); parR[j] = (parR[j] || 0) + 1; });
+  const dernierJour = x.d.jourFin ? ajouterJours(x.d.jourFin, -1) : auj;
   const connus = Object.keys(parJ).concat(Object.keys(parR)).sort(), debut = x.d.jour || (connus[0] && connus[0] > ajouterJours(auj, -119) ? connus[0] : ajouterJours(auj, -119)), jours = [];
   // Les samedis et dimanches sans rien ne prennent pas de place.
-  for (let d = debut; d <= auj; d = ajouterJours(d, 1)) if (parJ[d] || parR[d] || ![0, 6].includes(jourSemaine(d))) jours.push(d);
+  for (let d = debut; d <= dernierJour; d = ajouterJours(d, 1)) if (parJ[d] || parR[d] || ![0, 6].includes(jourSemaine(d))) jours.push(d);
   return { jours, appels: jours.map((d) => parJ[d] || 0), rdvs: jours.map((d) => parR[d] || 0) };
 }
 const ORDRE_CRITERE = { essai: ESSAIS.map((e) => e[0]), age: TRANCHES_AGE.map((t) => t[0]), salaries: ["non", "oui"], enseigne: ["non", "oui"], ligne: ["fixe", "mobile"] };
@@ -133,13 +163,43 @@ function blocSemaine(x) {
     h("p", { class: "legende-graphique" }, h("span", null, "Moins de réponse"), h("i", { class: "degrade" }), h("span", null, "plus de réponse")),
     tableauDe("Part des appels qui aboutissent", ["Heure"].concat(JOURS.map((j) => j[1])), heures.map((hh) => [hh + " h"].concat(JOURS.map(([j]) => { const c = (cases[j] || {})[hh]; return c && c.n ? pct(c.j / c.n) + " (" + c.n + ")" : ""; }))))]);
 }
-// Du premier appel à la vente : la part qui passe d'une étape à la suivante, et celle où l'on perd le plus.
+// Du premier appel à la vente : un ruban qui s'amincit. Sa hauteur suit le nombre, l'anneau dit la part qui passe à l'étape d'après,
+// et sous chaque étape, le temps qu'il a fallu pour y arriver (la médiane : un cas extrême ne la déplace pas).
+const mediane = (l) => { if (!l.length) return null; const t = l.slice().sort((a, b) => a - b), m = t.length >> 1; return t.length % 2 ? t[m] : (t[m - 1] + t[m]) / 2; };
+const dureeJours = (j) => (j < 1 / 24 ? "dans l'heure" : j < 1 ? Math.round(j * 24) + " h après" : fmt.format(Math.round(j)) + " j après");
+function etapesEntonnoir(x) {
+  const vues = new Map(), jours = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
+  tousLesAppelsAvecProspect(x.appels).forEach(([a, p]) => { const id = p ? p.id : a.id, e = vues.get(id) || { n: 0, joint: false }; e.n++; if (JOINTS.includes(a.issue)) e.joint = true; vues.set(id, e); });
+  const jointes = Array.from(vues.values()).filter((e) => e.joint).length, premierAppel = (r) => { const l = r.prospectId && etat.etats[r.prospectId] ? etat.etats[r.prospectId].appels || [] : []; return l.length ? l[0].le : null; };
+  const pris = x.pris.map((r) => { const a = premierAppel(r); return a && r.creeLe ? jours(a, r.creeLe) : null; }).filter((v) => v !== null && v >= 0);
+  const tenus = x.faits.filter((r) => r.creeLe).map((r) => jours(r.creeLe, r.date + "T" + (r.heure || "09:00") + ":00")).filter((v) => v >= 0);
+  const vendus = x.ventes.filter((r) => r.resultatLe).map((r) => jours(r.date + "T" + (r.heure || "09:00") + ":00", r.resultatLe)).filter((v) => v >= 0);
+  const delai = (l, court) => (l.length >= 3 ? dureeJours(mediane(l)) + (court || "") : "");
+  return [{ t: "Entreprises appelées", c: "Appelées", n: vues.size, d: vues.size ? fmt1.format(x.appels.length / vues.size) + " appel" + (x.appels.length / vues.size >= 2 ? "s" : "") + " chacune" : "" }, { t: "Jointes", c: "Jointes", n: jointes, d: jointes ? "une réponse sur " + fmt1.format(x.appels.length / Math.max(1, x.joints)) + " appels" : "" },
+    { t: "Rendez-vous pris", c: "RDV pris", n: x.pris.length, d: delai(pris, " le premier appel") }, { t: "Rendez-vous tenus", c: "RDV tenus", n: x.faits.length, d: delai(tenus, " la prise") }, { t: "Ventes", c: "Ventes", n: x.ventes.length, d: delai(vendus, " le rendez-vous") }];
+}
 function blocEntonnoir(x) {
-  const etapes = [["Appels", x.appels.length], ["Joints", x.joints], ["Rendez-vous pris", x.pris.length], ["Rendez-vous faits", x.faits.length], ["Ventes", x.ventes.length]], max = Math.max(1, ...etapes.map((e) => e[1]));
-  const phrase = x.ventes.length && x.appels.length ? "Une vente demande " + fmt.format(Math.round(x.appels.length / x.ventes.length)) + " appels et " + fmt1.format(x.pris.length / x.ventes.length) + " rendez-vous pris."
-    : x.pris.length && x.appels.length ? "Un rendez-vous demande " + fmt1.format(x.appels.length / x.pris.length) + " appels." : "";
-  return blocPilotage("bloc-entonnoir", "Du premier appel à la vente", phrase, h("div", { class: "entonnoir" }, etapes.map(([t, n], i) => h("div", { class: "etape-entonnoir" }, h("span", null, t),
-    h("span", { class: "barre" }, h("i", { style: { transform: "scaleX(" + Math.max(n ? .006 : 0, n / max) + ")" } })), h("b", null, fmt.format(n)), h("small", null, i && etapes[i - 1][1] && n <= etapes[i - 1][1] ? pct(n / etapes[i - 1][1]) : "")))));
+  const l = etapesEntonnoir(x), max = Math.max(1, ...l.map((e) => e.n));
+  const phrase = x.ventes.length && l[0].n ? "Une vente demande " + fmt.format(Math.round(l[0].n / x.ventes.length)) + " entreprises appelées et " + fmt1.format(x.pris.length / x.ventes.length) + " rendez-vous pris."
+    : x.pris.length && l[0].n ? "Un rendez-vous demande " + fmt1.format(l[0].n / x.pris.length) + " entreprises appelées." : "";
+  const texte = l.map((e, i) => e.t + " : " + fmt.format(e.n) + (i && l[i - 1].n && e.n <= l[i - 1].n ? " (" + pct(e.n / l[i - 1].n) + " de l'étape d'avant)" : "")).join(" ; ") + ".";
+  const ruban = graphique(128, (W, H) => {
+    const N = l.length, pas = W / N, X = (i) => pas * (i + .5), h_ = (i) => Math.max(l[i].n ? 3 : 1, (H - 12) * l[i].n / max), C = H / 2;
+    const bord = (sens) => { let d = "", y = (i) => C + sens * h_(i) / 2; const ordre = sens < 0 ? l.map((_, i) => i) : l.map((_, i) => N - 1 - i);
+      ordre.forEach((i, k) => { const x0 = sens < 0 ? pas * i : pas * (i + 1), x1 = sens < 0 ? pas * (i + 1) : pas * i; if (!k) d += (sens < 0 ? "M" : "L") + x0 + " " + y(i); d += "L" + (X(i) + sens * -1 * pas * .16) + " " + y(i); if (k < N - 1) { const j = ordre[k + 1], xj = X(j) - sens * -1 * pas * .16, m = (X(i) + X(j)) / 2; d += "C" + m + " " + y(i) + " " + m + " " + y(j) + " " + xj + " " + y(j); } else d += "L" + x1 + " " + y(i); }); return d; };
+    const svg = s_("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": fr(texte) });
+    svg.appendChild(s_("path", { d: bord(-1) + bord(1) + "Z", class: "gr-ruban" }));
+    l.forEach((e, i) => {
+      if (!i || !l[i - 1].n || e.n > l[i - 1].n) return;
+      const part = e.n / l[i - 1].n, cx = pas * i, R = Math.min(23, pas * .3), P = 2 * Math.PI * (R - 3.5);
+      const g = s_("g", { transform: "translate(" + cx + " " + C + ")" }, s_("circle", { r: R, class: "gr-rond" }), s_("circle", { r: R - 3.5, class: "gr-piste" }), s_("circle", { r: R - 3.5, class: "gr-part", "stroke-dasharray": P * part + " " + P, transform: "rotate(-90)" }), s_("text", { y: 4, class: "gr-texte fort", "text-anchor": "middle" }, pct(part)));
+      g.addEventListener("mousemove", (ev) => bulle.montrer(ev.clientX, ev.clientY, l[i - 1].t + ", puis " + e.t.toLowerCase(), [[fmt.format(e.n), "sur " + fmt.format(l[i - 1].n)], [pct(part), "passent à l'étape d'après"]]));
+      g.addEventListener("mouseleave", () => bulle.cacher());
+      svg.appendChild(g);
+    });
+    return svg;
+  });
+  return blocPilotage("bloc-entonnoir", "Du premier appel à la vente", phrase, [h("div", { class: "ruban-tete" }, l.map((e) => h("div", null, h("span", { class: "long" }, e.t), h("span", { class: "court" }, e.c), h("b", null, fmt.format(e.n)), e.d ? h("small", null, icone("horloge"), e.d) : null))), ruban]);
 }
 function blocAppelants(x, jours) {
   if (!x.appelants.length || pilotageUi.qui) return null;
@@ -181,7 +241,7 @@ function blocChiffres(x, y, serie) {
 function rendrePilotage() {
   const v = $("#v-pilotage");
   if (!v || v.hidden) return;
-  const haut = v.scrollTop, actif = document.activeElement, cle = actif && v.contains(actif) && actif.dataset ? actif.dataset.k : null;
+  const haut = v.scrollTop, remettre = garderFocus(v);
   bulle.cacher();
   const x = chiffresPilotage(pilotageUi.periode), y = pilotageUi.periode === "tout" ? null : chiffresPilotage(pilotageUi.periode, true), serie = serieJours(x);
   vider(v);
@@ -191,6 +251,9 @@ function rendrePilotage() {
   if (pilotageUi.qui && gerant && !gens.includes(pilotageUi.qui)) gens.push(pilotageUi.qui);
   v.appendChild(h("div", { class: "reglages-pilotage" },
     h("div", { class: "segments", role: "group", "aria-label": "Période" }, PERIODES.map(([k, t]) => h("button", { type: "button", "data-k": "periode:" + k, "aria-pressed": String(pilotageUi.periode === k), onclick: () => { pilotageUi.periode = k; rendrePilotage(); } }, t))),
+    h("select", { class: "saisie select-perimetre" + (/^mois:|^libre/.test(pilotageUi.periode) ? " choisi" : ""), "data-k": "mois", "aria-label": "Par mois ou dates libres", onchange: (e) => { if (e.target.value) { pilotageUi.periode = e.target.value; rendrePilotage(); } } },
+      h("option", { value: "", selected: !/^mois:|^libre/.test(pilotageUi.periode) || null }, "Par mois"), moisConnus().map((m) => h("option", { value: "mois:" + m, selected: pilotageUi.periode === "mois:" + m || null }, majuscule(moisTexte(m + "-01")))), h("option", { value: "libre", selected: pilotageUi.periode === "libre" || null }, "Dates libres")),
+    pilotageUi.periode === "libre" ? h("span", { class: "dates-libres" }, ["de", "a"].map((c) => { const d = debutPeriode("libre"), i = h("input", { class: "saisie", type: "date", max: aujourdhui(), value: c === "de" ? d.jour : d.jourFin ? ajouterJours(d.jourFin, -1) : aujourdhui(), "aria-label": c === "de" ? "Du" : "Au", "data-k": "date:" + c }); quandDate(i, (v) => { if (v) { pilotageUi[c] = v; rendrePilotage(); } }); return i; })) : null,
     gens.length > 1 ? h("select", { class: "saisie select-perimetre", "data-k": "qui", "aria-label": "De qui", onchange: (e) => { pilotageUi.qui = e.target.value; rendrePilotage(); } }, h("option", { value: "", selected: !pilotageUi.qui || null }, "Toute l'équipe"),
       gens.map((n) => h("option", { value: n, selected: n === pilotageUi.qui || null }, n))) : null,
     h("div", { class: "fin" }, partage.espace ? h("button", { class: "btn btn-petit seulement-large", type: "button", onclick: ouvrirActivite }, icone("horloge"), "Activité") : null,
@@ -210,10 +273,10 @@ function rendrePilotage() {
   if (qualite) { qualite.id = "bloc-qualite"; qualite.classList.add("carte-pilotage"); }
   if (objections) { objections.id = "bloc-objections"; objections.classList.add("carte-pilotage"); }
   ajouter(v, [x.perso ? h("p", { class: "aide" }, "Vos chiffres : vos appels, les rendez-vous que vous avez pris ou reçus.") : null,
-    h("div", { class: "grille-pilotage" }, h("div", { class: "moitie" }, leMois), h("div", { class: "moitie-large colonne" }, blocChiffres(x, y, serie), blocEntonnoir(x)),
+    h("div", { class: "grille-pilotage" }, h("div", { class: "moitie-large" }, leMois), h("div", { class: "moitie" }, blocChiffres(x, y, serie)), h("div", { class: "pleine" }, blocEntonnoir(x)),
       h("div", { class: "moitie-large colonne" }, detail, blocMarche(x), blocAppelants(x, serie.jours), qualite),
       h("div", { class: "moitie colonne" }, blocSemaine(x), blocCommerciaux(x), blocCampagnesPilotage(q), objections))]);
-  if (cle) { const z = $$("[data-k]", v).find((w) => w.dataset.k === cle); if (z) z.focus({ preventScroll: true }); }
+  remettre();
   v.scrollTop = haut;
 }
 function blocCampagnesPilotage(q) {
@@ -221,13 +284,12 @@ function blocCampagnesPilotage(q) {
   if (!actives.length || pilotageUi.qui) return null;
   return blocPilotage("bloc-campagnes", "Campagnes en cours", "", h("div", { class: "groupe-liste" }, actives.map((c) => {
     const s = statsCampagne(c), phrase = avanceeCampagne(c, s);
-    return h("button", { class: "ligne", type: "button", onclick: () => { montrerOnglet("phoning"); ouvrirCampagne(c); } },
+    return h("button", { class: "ligne", type: "button", onclick: () => ouvrirCampagne(c) },
       h("span", { class: "personne-texte" }, h("b", null, c.nom), h("small", null, fmt.format(s.appeles) + " appelés sur " + fmt.format(s.total) + ", " + pluriel(s.rdv, "RDV", "RDV") + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "") + ". " + phrase)),
       h("span", { class: "fin" }, icone("chevron")));
   })));
 }
 function exporterPilotage(x) {
-  const nomPeriode = PERIODES.find((p) => p[0] === pilotageUi.periode)[1];
   const feuilles = [
     { nom: "Synthèse", colonnes: [{ titre: "Indicateur", largeur: 26 }, { titre: "Valeur", largeur: 14, type: "nombre" }],
       lignes: [["Appels", x.appels.length], ["Joints", x.joints], ["Rendez-vous pris", x.pris.length], ["Rendez-vous faits", x.faits.length], ["Ventes", x.ventes.length], ["Chiffre des ventes (euros)", x.ca]] },
@@ -244,7 +306,7 @@ function exporterPilotage(x) {
     { nom: "Rendez-vous", colonnes: [{ titre: "Date", largeur: 11, type: "date" }, { titre: "Heure", largeur: 8 }, { titre: "Commercial", largeur: 16 }, { titre: "Entreprise", largeur: 34 }, { titre: "Pris par", largeur: 14 }, { titre: "État", largeur: 10 }, { titre: "Résultat", largeur: 14 }, { titre: "Montant (euros)", largeur: 14, type: "nombre" }, { titre: "Saisi dans le CRM", largeur: 16 }],
       lignes: x.pris.concat(x.faits.filter((r) => !x.pris.includes(r))).sort(triRdv).map((r) => [r.date, r.heure, (commercialDe(r.commercial) || {}).nom || "", r.titre, r.prisPar || "", { prevu: "Prévu", fait: "Fait", annule: "Annulé" }[r.statut] || "",
         (RESULTATS.find((y) => y[0] === r.resultat) || ["", ""])[1], r.montant === null || r.montant === undefined || r.montant === "" ? null : Number(r.montant), r.crm ? "Oui" : "Non"]) },
-    feuilleInfos([["Période", nomPeriode + (x.d.jour ? ", depuis le " + dateTexte(x.d.jour) : "")], ["Espace", partage.espace ? partage.espace.nom : "Cet appareil"]])
+    feuilleInfos([["Période", nomPeriode() + (x.d.jour ? ", depuis le " + dateTexte(x.d.jour) : "")], ["Espace", partage.espace ? partage.espace.nom : "Cet appareil"]])
   ];
   livrer("Gonyali pilotage " + jourFichier(), feuilles, "Pilotage exporté vers Excel.");
 }

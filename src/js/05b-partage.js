@@ -358,7 +358,13 @@ function gererErreurPartage(e) {
   if (e && e.horsLigne) { indiquerPartage("hors-ligne", e.message); return; }
   if (e && e.session) {
     indiquerPartage("session", e.message);
-    if (!partage.alerteSession) { partage.alerteSession = true; toast("La session de l'espace d'équipe a expiré : reconnectez-vous pour partager à nouveau.", "erreur", { texte: "Se reconnecter", fn: () => ouvrirEspace("connexion") }); }
+    if (!partage.alerteSession) {
+      // Plus de session, plus d'outil : la présentation, et la fenêtre de connexion. Les changements en attente repartiront ensuite.
+      partage.alerteSession = true;
+      montrerAccueil();
+      toast("Votre session a expiré : reconnectez-vous pour continuer. Vos derniers changements sont gardés.", "erreur");
+      ouvrirEspace("connexion");
+    }
     return;
   }
   if (e && (e.code === "42501" || e.statut === 403)) { verifierAppartenance(e.message); return; }
@@ -375,7 +381,7 @@ function verifierAppartenance(message) {
       const liste = (await appelRpc("mes_espaces_liste", {})) || [];
       if (!partage.espace || partage.espace.id !== esp.id) return;
       if (Array.isArray(liste) && liste.some((x) => x && x.id === esp.id)) { indiquerPartage("erreur", message || "Accès refusé, nouvel essai bientôt."); return; }
-      sortirDeLEspace("Vous ne faites plus partie de l'espace « " + esp.nom + " ». Vos données restent sur cet appareil.");
+      await sortirDeLEspace("Vous ne faites plus partie de l'espace « " + esp.nom + " ». Ses données ont été effacées de cet appareil.");
     } catch (x) {
       if (x && x.session) { gererErreurPartage(x); return; }
       indiquerPartage(x && x.horsLigne ? "hors-ligne" : "erreur", (x && x.message) || message || "Erreur inconnue.");
@@ -939,7 +945,8 @@ async function entrerDansEspace(espace, ancienEspace) {
   direct.ouvrir();
   toast("Vous êtes dans l'espace « " + partage.espace.nom + " ». Les actions de chacun s'affichent ici en direct.");
   if (appPrete && !$("#app").hidden) { recalculer("etat"); rendreOnglet(false); }
-  else if (!etat.prospects.length && !etat.rdvs.length) toast("L'espace est encore vide : importez un fichier de prospects pour toute l'équipe.");
+  else ouvrirApp(true);
+  repriseRadar();
 }
 // Se connecter, puis lister les espaces du compte. Le choix d'un espace se fait après, hors de la fenêtre de connexion.
 async function connecterCompte(email, motDePasse) {
@@ -962,16 +969,19 @@ async function choisirEspace(liste, idVoulu) {
   }
   return choisi;
 }
-function sortirDeLEspace(message) {
+async function oublierEspace() {
   liberer();
   direct.fermer(false);
-  partage.espace = null; partage.membres = []; partage.curseur = null; partage.verrous.clear(); partage.agendas.clear();
-  partage.org = { regions: [], equipes: [] };
-  partage.sortants.clear();
-  sauverSortants(); sauverPartageMaintenant();
-  indiquerPartage("");
-  if (message) toast(message, "erreur");
-  if (appPrete) rendreOnglet(false);
+  partage.session = null; partage.espace = null; partage.membres = []; partage.curseur = null; partage.sortants.clear(); partage.verrous.clear(); partage.agendas.clear();
+  await stock.ecrire("partage", null);
+  await stock.ecrire("partage-sortants", []);
+  await toutEffacer(true);
+}
+// Sorti de l'espace par un administrateur : rien de l'équipe ne reste sur l'appareil, qui revient à la présentation.
+async function sortirDeLEspace(message) {
+  await oublierEspace();
+  try { sessionStorage.setItem("gonyali-message", message || ""); } catch (e) { /* rien */ }
+  location.reload();
 }
 async function seDeconnecter() {
   const enAttente = partage.sortants.size;
@@ -981,14 +991,9 @@ async function seDeconnecter() {
     [{ texte: "Annuler", valeur: false }, { texte: "Se déconnecter", valeur: true, classe: "btn-danger" }]);
   if (!ok) return;
   if (enAttente) { try { await partageEnvoyer(); } catch (e) { /* tant pis */ } }
-  liberer();
   const jeton = partage.session && partage.session.access;
   if (jeton) appelAuth("logout", {}, "POST", jeton).catch(() => {});
-  direct.fermer(false);
-  partage.session = null; partage.espace = null; partage.membres = []; partage.curseur = null; partage.sortants.clear(); partage.verrous.clear(); partage.agendas.clear();
-  await stock.ecrire("partage", null);
-  await stock.ecrire("partage-sortants", []);
-  await toutEffacer(true);
+  await oublierEspace();
   location.reload();
 }
 
@@ -1040,7 +1045,9 @@ async function ouvrirEspace(mode, code) {
     creer: ["Créer l'espace", "Vous en serez l'administrateur ; vous inviterez ensuite l'équipe avec un lien."] };
   const dessiner = () => {
     vider(seg);
-    Object.keys(textes).forEach((k) => seg.appendChild(h("button", { type: "button", "aria-pressed": String(k === choix), onclick: () => { choix = k; dessiner(); } }, textes[k][0])));
+    // Créer un espace : seulement pour une première installation (adresse #creer-espace) ; le serveur refuse s'il en existe un.
+    seg.hidden = choix === "creer";
+    Object.keys(textes).filter((k) => k !== "creer").forEach((k) => seg.appendChild(h("button", { type: "button", "aria-pressed": String(k === choix), onclick: () => { choix = k; dessiner(); } }, textes[k][0])));
     vider(zone);
     const liste = choix === "connexion" ? ["email", "mdp"] : choix === "rejoindre" ? ["code", "nom", "poste", "email", "mdp"] : ["nomEspace", "nom", "poste", "email", "mdp"];
     if (choix !== "connexion") preparerPoste();
@@ -1075,7 +1082,7 @@ async function ouvrirEspace(mode, code) {
       idVoulu = r.espace.id;
     }
     const liste = await connecterCompte(email, mdp);
-    if (!liste.length) return "Ce compte ne fait partie d'aucun espace. Rejoignez celui de votre équipe avec son code, ou créez-en un.";
+    if (!liste.length) return "Ce compte ne fait partie d'aucun espace. Rejoignez celui de votre équipe avec son code.";
     resultat = { liste, idVoulu, poste: choix !== "connexion" && champs.poste.i ? champs.poste.i.value : "" };
     return null;
   };

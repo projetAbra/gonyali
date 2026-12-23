@@ -1,3 +1,27 @@
+-- La création d'espace est fermée dès qu'il en existe un ; on repart ensuite d'une base vide.
+do $$ begin
+  begin
+    perform public.creer_espace_pour('00000000-0000-0000-0000-000000000101', 'Pirate', 'X', 'x@x.fr');
+    raise exception 'un second espace a pu être créé';
+  exception when sqlstate 'P0001' then
+    if sqlerrm not like 'La création d''espace est fermée%' then raise; end if;
+  end;
+end $$;
+-- Le coffre : un membre lit les éditions, pas l'état de travail ; un compte sans espace et un visiteur ne lisent rien.
+insert into storage.objects (bucket_id, name) values ('creations', 'index.json'), ('creations', 'editions/x/t/1-1-1.tsv.gz'), ('creations', 'etat/sites.json.gz'), ('autre', 'index.json');
+do $$ declare n int; begin
+  set local role authenticated;
+  perform set_config('test.uid', '00000000-0000-0000-0000-00000000000a', true);
+  select count(*) into n from storage.objects; if n <> 2 then raise exception 'membre : % fichiers', n; end if;
+  perform set_config('test.uid', '00000000-0000-0000-0000-0000000009ff', true);
+  select count(*) into n from storage.objects; if n <> 0 then raise exception 'sans espace : % fichiers', n; end if;
+  set local role anon;
+  select count(*) into n from storage.objects; if n <> 0 then raise exception 'visiteur : % fichiers', n; end if;
+  reset role;
+  perform set_config('test.uid', '', true);
+end $$;
+delete from public.espaces;
+
 \set ON_ERROR_STOP 1
 -- Les missions cumulées : un directeur BU qui dirige deux régions et manage deux agences, une manager qui a deux équipes,
 -- un IC à qui la direction confie une région. Ce que chacun gère est la réunion de ses missions.

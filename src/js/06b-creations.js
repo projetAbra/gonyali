@@ -1,10 +1,17 @@
 /* Les créations récentes : toutes les entreprises de France créées depuis moins de deux ans, d'après la base Sirene de
-   l'Insee, publiées avec le site et remises à jour tous les quinze jours (outils/creations). La carte les charge zone par
+   l'Insee, gardées dans le coffre du serveur et remises à jour tous les quinze jours (outils/creations). La carte les charge zone par
    zone : de loin un compte par département, puis par secteur de la carte, et de près un point par entreprise. Les nouvelles
    de la dernière mise à jour portent une étincelle. Ajoutée aux prospects, une entreprise devient un prospect comme les
    autres : fiche, campagnes, tournées, partage avec l'équipe. */
 
-const CREA_BASE = "donnees/creations/";
+const CREA_BASE = "/storage/v1/object/authenticated/creations/";
+// Les données sont dans le coffre du serveur : il ne les donne qu'à un membre connecté.
+async function lireCoffre(chemin, options, encore) {
+  const jeton = await jetonValide();
+  const r = await fetch(SERVEUR.url + CREA_BASE + chemin, Object.assign({ headers: { apikey: SERVEUR.cle, Authorization: "Bearer " + jeton } }, options || {}));
+  if (!encore && (r.status === 401 || r.status === 403)) { await renouvelerSession(true); return lireCoffre(chemin, options, true); }
+  return r;
+}
 const CREA_ZOOM_POINTS = 12;        // à partir de ce zoom, toujours un point par entreprise
 const CREA_ZOOM_DEPS = 8;           // en dessous, un compte par département
 const CREA_POINTS_MAX = 9000;       // entre les deux, des points seulement si la vue en compte moins
@@ -72,14 +79,15 @@ const creations = {
     this.etat = "chargement";
     this.majPanneau();
     try {
-      const r = await fetch(CREA_BASE + "index.json", { cache: "no-cache" });
-      if (r.status === 404) { this.etat = "absent"; this.majPanneau(); return; }
+      const r = await lireCoffre("index.json", { cache: "no-cache" });
+      if (r.status === 404 || r.status === 400) { this.etat = "absent"; this.majPanneau(); return; }
       if (!r.ok) throw new Error("HTTP " + r.status);
       const ix = await r.json();
       if (ix.format !== 1) throw new Error("format " + ix.format);
       if (typeof DecompressionStream === "undefined") { this.etat = "ancien"; this.majPanneau(); return; }
       const ct = ix.champsTuiles, cd = ix.champsDeps, k = (l, n) => l.indexOf(n);
       this.index = ix;
+      this.dossier = ix.dossier ? "editions/" + ix.dossier + "/" : "";
       this.colonnes = Object.fromEntries(ix.colonnes.map((c, i) => [c, i]));
       this.feuilles = ix.tuiles.map((t) => {
         const z = t[k(ct, "z")], x = t[k(ct, "x")], y = t[k(ct, "y")], n = Math.pow(2, z);
@@ -92,7 +100,7 @@ const creations = {
         boite: [[d[k(cd, "sud")], d[k(cd, "ouest")]], [d[k(cd, "nord")], d[k(cd, "est")]]] }));
       this.etat = "pret";
       this.badge();
-      fetch(CREA_BASE + "naf.json").then((x) => (x.ok ? x.json() : {})).then((j) => { this.naf = j || {}; }).catch(() => {});
+      lireCoffre(this.dossier + "naf.json").then((x) => (x.ok ? x.json() : {})).then((j) => { this.naf = j || {}; }).catch(() => {});
     } catch (e) {
       console.warn("Créations récentes indisponibles", e);
       this.etat = "erreur";
@@ -168,7 +176,7 @@ const creations = {
     return tout;
   },
   async lireTuile(cle) {
-    const r = await fetch(CREA_BASE + "t/" + cle + ".tsv.gz");
+    const r = await lireCoffre(this.dossier + "t/" + cle + ".tsv.gz");
     if (!r.ok) throw new Error("HTTP " + r.status);
     const octets = new Uint8Array(await r.arrayBuffer());
     // Dans un fil à part si possible : la carte reste fluide pendant qu'une grosse tuile se lit.
@@ -521,7 +529,6 @@ function prospectDeCreation(x) {
   };
 }
 async function ajouterCreations(liste) {
-  if (etat.exemple) { await toutEffacer(true); etat.exemple = false; agendaUi.plans.clear(); $("#bandeau-exemple").hidden = true; $("#panneau").classList.remove("exemple"); }
   const r = fusionner(liste.map(prospectDeCreation));
   noterImport({ nom: "Créations récentes", lignes: liste.length, ajoutes: r.ajoutes, resume: "Ajoutées depuis la carte des créations récentes" });
   await enregistrerTout();
@@ -579,7 +586,7 @@ function construireCreations(el) {
   el.appendChild(h("div", { class: "groupe-liste" }, ligneCase("Afficher sur la carte", c.actif, (e) => { c.activer(e.target.checked).then(() => dessinerSousVue(true)); })));
   if (c.etat === "chargement") { el.appendChild(h("p", { class: "aide" }, "Chargement…")); return; }
   if (c.etat === "absent" || c.etat === "erreur" || c.etat === "ancien") {
-    el.appendChild(h("div", { class: "alerte" }, icone("info"), h("p", null, c.etat === "absent" ? "Les créations récentes ne sont pas encore publiées avec ce site. Elles arrivent à la prochaine mise à jour."
+    el.appendChild(h("div", { class: "alerte" }, icone("info"), h("p", null, c.etat === "absent" ? "Les créations récentes ne sont pas encore publiées. Elles arrivent à la prochaine mise à jour."
       : c.etat === "ancien" ? "Ce navigateur est trop ancien pour lire la carte des créations. Mettez-le à jour (Safari 16.4, Chrome 80 ou plus récents)."
         : "Les créations récentes n'ont pas pu être chargées. Vérifiez la connexion, puis rouvrez cette page.")));
     return;

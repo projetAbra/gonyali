@@ -36,6 +36,8 @@ TYPES_ENCADREMENT = {"campagne", "equipe", "liste", "objectif", "territoire", "r
 
 
 class FauxSupabase:
+    coffre = None   # le dossier des créations récentes (index.json, naf.json, t/)
+
     def __init__(self):
         self.users = {}       # email -> {id, mdp}
         self.jetons = {}      # jeton -> uid
@@ -118,6 +120,8 @@ class FauxSupabase:
                 return 401, {"erreur": "Un compte existe déjà avec cet e-mail, et ce mot de passe ne lui correspond pas."}
             if not u:
                 u = self.users[email] = {"id": str(uuid.uuid4()), "mdp": mdp}
+            if a == "creer" and self.espaces:
+                return 429, {"erreur": "La création d'espace est fermée. Demandez un lien d'invitation à votre responsable."}
             if a == "creer":
                 esp = str(uuid.uuid4())
                 self.espaces[esp] = {"nom": corps["nomEspace"], "code": "".join(ALPHABET[(i * 7 + 3) % 32] for i in range(12)), "regions": {}, "equipes": {}}
@@ -435,6 +439,16 @@ class FauxSupabase:
             statut, res = self.auth(chemin[len("/auth/v1/"):], req.method, corps, entetes)
         elif chemin.startswith("/functions/v1/compte"):
             statut, res = self.compte(corps, entetes)
+        elif chemin.startswith("/storage/v1/object/authenticated/creations/"):
+            # Le coffre : aux membres seulement, comme la règle de la base.
+            uid = self.uid(entetes)
+            if not uid:
+                statut, res = 401, {"message": "jwt"}
+            else:
+                f = self.coffre / u.path.split("/creations/", 1)[1] if self.coffre else None
+                if not any(m == uid for _, m in self.membres) or not f or not f.exists():
+                    return route.fulfill(status=400, body='{"statusCode":"404"}', headers={"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"})
+                return route.fulfill(status=200, body=f.read_bytes(), headers={"Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*"})
         elif chemin.startswith("/rest/v1/rpc/"):
             statut, res = self.rpc(chemin[len("/rest/v1/rpc/"):], corps, entetes)
         else:
@@ -483,9 +497,29 @@ def contexte(nav, faux, mobile):
     options.pop("default_browser_type", None)
     ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", accept_downloads=True, service_workers="block", permissions=["clipboard-read", "clipboard-write"], **options)
     ctx.route("**/*", base.router)
+    brancher(ctx, faux)
+    return ctx
+
+
+def brancher(ctx, faux):
     ctx.route(SUPA + "/**", faux.route)
     ctx.route_web_socket(re.compile(r"^wss://qgpqykgwaonlstkegmly\.supabase\.co/realtime/v1/websocket.*"), faux.websocket)
-    return ctx
+
+
+def creer_espace(page, url, nom_espace="Équipe essai"):
+    """Une première installation : l'espace se crée à l'adresse #creer-espace, et l'outil s'ouvre."""
+    page.goto(url + "#creer-espace")
+    dlg = page.locator("#dialogue")
+    dlg.get_by_label(re.compile(r"Nom de l.espace")).fill(nom_espace)
+    dlg.get_by_label("Votre prénom").fill("Serhat")
+    expect(dlg.get_by_label("Votre poste")).to_have_value("directeur_bu")
+    dlg.get_by_label("E-mail").fill("serhat@exemple.fr")
+    dlg.get_by_label("Mot de passe").fill("motdepasse-1")
+    dlg.locator(".actions .btn-plein").click()
+    expect(page.locator("#app")).to_be_visible(timeout=15000)
+    expect(dlg).to_be_hidden()
+    dlg.evaluate("(d) => d.replaceChildren()")   # la fenêtre fermée garde ses anciens champs, cachés : ils gêneraient les recherches
+    envoye(page)
 
 
 def envoye(page):
@@ -514,22 +548,24 @@ def main():
         surveiller(a, erreurs, "A")
         surveiller(b, erreurs, "B")
 
-        # 1. Serhat importe ses fichiers, puis crée l'espace de l'équipe et y ajoute ses données.
+        # 1. Serhat crée l'espace de l'équipe et y importe ses fichiers.
+        # Sans compte : la présentation, et rien d'autre. Un fichier choisi ou déposé n'ouvre pas l'outil.
         a.goto(url)
+        expect(a.locator("#b-connexion")).to_be_visible()
+        a.locator("#f-import").set_input_files([str(base.FICHIER_CHERBOURG)])
+        expect(a.get_by_text("Connectez-vous pour importer des fichiers.")).to_be_visible()
+        a.keyboard.press("Control+k")
+        expect(a.locator("#app")).to_be_hidden()
+        expect(a.locator("#palette")).to_be_hidden()
+        dlg = a.locator("#dialogue")
+        creer_espace(a, url + "?neuf", "Équipe essai")
         a.locator("#f-import").set_input_files([str(base.FICHIER_CHERBOURG), str(base.FICHIER_CAEN)])
         expect(a.locator("#compteur")).to_contain_text("68 prospects", timeout=15000)
-        a.locator("#b-equipe").click()
-        dlg = a.locator("#dialogue")
-        dlg.get_by_role("group", name="Comment entrer dans l'espace").get_by_role("button", name=re.compile(r"Créer l.espace")).click()
-        dlg.get_by_label(re.compile(r"Nom de l.espace")).fill("Équipe essai")
-        dlg.get_by_label("Votre prénom").fill("Serhat")
-        dlg.get_by_label("E-mail").fill("serhat@exemple.fr")
-        dlg.get_by_label("Mot de passe").fill("motdepasse-1")
-        dlg.locator(".actions .btn-plein").click()
-        expect(dlg.get_by_role("heading", name="Vos données sur cet appareil")).to_be_visible()
-        dlg.get_by_role("button", name=re.compile(r"Les ajouter à l.espace")).click()
-        expect(a.get_by_text(re.compile(r"Vous êtes dans l.espace «\sÉquipe essai\s»"))).to_be_visible(timeout=15000)
-        a.wait_for_function("() => document.querySelector('#b-equipe').dataset.etat === 'ok'", timeout=15000)
+        for _ in range(60):
+            if sum(1 for k in faux.objets if k[1] == "prospect") == 68:
+                break
+            a.wait_for_timeout(250)
+        envoye(a)
         nb_prospects = sum(1 for k in faux.objets if k[1] == "prospect")
         assert nb_prospects == 68, nb_prospects
         print("Espace créé : %d prospects envoyés." % nb_prospects)
@@ -842,18 +878,21 @@ def main():
         assert sum(1 for k in faux.objets if k[1] == "prospect") == 68
         print("Déconnexion : OK.")
 
-        # 19. Retiré de l'espace pour de bon : l'appareil en sort à son prochain envoi et garde ses données.
+        a.screenshot(path=str(base.CAPTURES / "equipe-bureau.png"))
+        # 19. Retiré de l'espace pour de bon : l'outil se ferme à son prochain envoi, et rien de l'équipe ne reste sur l'appareil.
         del faux.membres[(next(iter(faux.espaces)), faux.users["serhat@exemple.fr"]["id"])]
         changer_statut(a, sva, "ESSAI 09")
-        expect(a.locator(".toast", has_text="ne faites plus partie")).to_be_visible(timeout=15000)
-        assert re.match(r"Partager avec l.équipe", a.locator("#b-equipe").get_attribute("aria-label") or ""), a.locator("#b-equipe").get_attribute("aria-label")
-        if a.locator("#sous-vue").is_visible():
-            a.locator("#sous-vue").get_by_role("button", name="Retour").click()
-        a.locator("#v-prospects input[type=search]").fill("ESSAI 09")
-        expect(a.locator("#v-prospects .rang", has_text=re.compile(r"ESSAI\s09(?!\d)", re.I)).first).to_be_visible()
-        print("Retrait de l'espace : sortie propre, données gardées.")
+        expect(a.locator("#b-connexion")).to_be_visible(timeout=20000)
+        expect(a.locator(".toast", has_text="ne faites plus partie")).to_be_visible(timeout=5000)
+        expect(a.locator("#app")).to_be_hidden()
+        restent = a.evaluate("""() => new Promise((ok) => { const r = indexedDB.open("gonyali", 1); r.onsuccess = () => {
+          const q = r.result.transaction("kv").objectStore("kv").getAllKeys(); q.onsuccess = () => ok(q.result); }; })""")
+        assert "prospects" not in restent and "rdvs" not in restent, restent
+        a.reload()
+        expect(a.locator("#b-connexion")).to_be_visible()
+        expect(a.locator("#app")).to_be_hidden()
+        print("Retrait de l'espace : l'outil se ferme, l'appareil est vidé.")
 
-        a.screenshot(path=str(base.CAPTURES / "equipe-bureau.png"))
         b.screenshot(path=str(base.CAPTURES / "equipe-telephone.png"))
         ca.close()
         cb.close()

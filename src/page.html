@@ -199,8 +199,6 @@ select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
 .accueil-actions { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
 .accueil .accueil-actions .btn { min-height: 50px; padding: 0 26px; font-size: 17px; }
 .scene-jeton { position: relative; justify-self: center; width: min(44vw, 560px); aspect-ratio: 1; perspective: 1400px; }
-.scene-jeton::after { content: ""; position: absolute; inset: 6%; border-radius: 50%; border: 2px dashed rgba(10, 132, 255, .8); opacity: 0; transition: opacity var(--dur-base) var(--ease-standard); }
-.accueil.survol .scene-jeton::after { opacity: 1; }
 .ondes { position: absolute; inset: 0; }
 .ondes i { position: absolute; left: 50%; top: 50%; width: 52%; aspect-ratio: 1; margin: -26% 0 0 -26%; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .55); opacity: 0; }
 .jeton { position: absolute; left: 50%; top: 50%; width: 50%; aspect-ratio: 1; margin: -25% 0 0 -25%; transform-style: preserve-3d; }
@@ -262,8 +260,6 @@ select.saisie { appearance: none; -webkit-appearance: none; padding-right: 34px;
 .poignee { display: none; }
 .panneau-tete { display: flex; align-items: center; gap: 4px; padding: 16px 12px 12px 18px; }
 .panneau-tete .marque { margin-right: auto; }
-.panneau.exemple .panneau-tete .marque { margin-right: 8px; }
-@media (min-width: 1001px) { .panneau.exemple .panneau-tete .marque { margin-right: auto; } }
 .panneau .segments { margin: 0 14px 4px; }
 .vues { position: relative; flex: 1; min-height: 0; }
 /* Des rangées à la hauteur de leur contenu : sans cela, une liste qui défile serait écrasée quand la vue déborde. */
@@ -497,8 +493,6 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 .toast.progres { display: grid; gap: 8px; justify-items: start; text-align: left; border-radius: 18px; }
 .toast.progres .piste { justify-self: stretch; }
 @media (min-width: 1001px) { .app:not([hidden]) ~ .toasts { left: calc(50% + 212px); bottom: 78px; } }
-.badge-exemple { display: none; align-items: center; padding: 3px 9px; border-radius: 980px; background: var(--jaune); color: #1d1d1f; font-size: 12px; font-weight: 600; letter-spacing: 0; margin-right: auto; }
-.bandeau-exemple { position: absolute; z-index: 1100; right: 12px; top: 70px; padding: 6px 12px; border-radius: 980px; font-size: 12.5px; font-weight: 600; background: var(--jaune); color: #1d1d1f; }
 /* ---------- L'espace d'équipe : présence, activité, verrous ---------- */
 #b-equipe { position: relative; }
 #b-equipe[data-etat]:not([data-etat=""])::after { content: ""; position: absolute; right: 5px; bottom: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--vert); box-shadow: 0 0 0 2px var(--plein); }
@@ -620,8 +614,6 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   .reglage-zone { left: 10px; right: 10px; width: auto; top: calc(114px + env(safe-area-inset-top)); }
   .plan-bas { display: none; }
   .leaflet-bottom.leaflet-right { display: none; }
-  .bandeau-exemple { display: none !important; }
-  .panneau.exemple .badge-exemple { display: inline-flex; }
   .app[data-feuille="haut"] .outils-zone, .app[data-feuille="haut"] .reglage-zone { opacity: 0; pointer-events: none; }
   .outils-zone, .reglage-zone { transition: opacity var(--dur-base) var(--ease-standard); }
   .rappel-quand { grid-template-columns: minmax(0, 1fr); }
@@ -648,18 +640,16 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   <canvas class="champ-points" id="champ-points" aria-hidden="true"></canvas>
   <header class="accueil-tete">
     <span class="marque">{{LOGO}}<b>Gonyali</b><span>by Serhat</span></span>
-    <button class="btn btn-texte" id="b-exemple" type="button">Voir avec un exemple</button>
   </header>
   <div class="accueil-scene">
     <div class="accueil-texte">
       <h1 id="titre-accueil">Chaque <span class="insecable">rendez-vous</span> trouve sa route.</h1>
       <p class="chapo">Organisez vos <b>campagnes de phoning</b>, puis vos <b>tournées autour des rendez-vous à venir</b>. Gonyali place chaque prospect sur la carte et vous dit quoi faire ensuite.</p>
       <div class="accueil-actions">
-        <label class="btn btn-plein" for="f-import" id="depot">Importer vos fichiers Excel</label>
-        <button class="btn" id="b-creations-accueil" type="button">Explorer les créations récentes</button>
-        <button class="btn" id="b-equipe-accueil" type="button">Rejoindre mon équipe</button>
-        <button class="btn" id="b-reprise" type="button" hidden></button>
-        <span class="aide">Ou glissez-les ici. Ils restent sur cet appareil, tant que vous ne les partagez pas avec votre équipe.</span>
+        <button class="btn btn-plein" id="b-connexion" type="button">Se connecter</button>
+        <button class="btn" id="b-equipe-accueil" type="button">J’ai une invitation</button>
+        <span class="aide">Réservé aux membres. Pas encore de compte&nbsp;? Demandez un lien d’invitation à votre responsable.</span>
+        <span class="aide" id="accueil-local" hidden></span>
       </div>
     </div>
     <div class="scene-jeton" id="scene-jeton" aria-hidden="true">
@@ -670,9 +660,12 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
     </div>
   </div>
   <div class="accueil-bas">
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3.5 6.5v13L9 17l6 2.5 5.5-2.5V4L15 6.5 9 4Z"/><path d="M9 4v13m6-10.5v13"/></svg><b>La carte des prospects</b><p>Chaque entreprise à sa place, une priorité calculée, des zones au rayon, en temps de route ou au lasso, et le périmètre de chaque agence.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c.6 5 3 7.6 8 8.5-5 .9-7.4 3.5-8 8.5-.6-5-3-7.6-8-8.5 5-.9 7.4-3.5 8-8.5Z"/></svg><b>Les créations récentes</b><p>Les entreprises de France créées depuis moins de deux ans, remises à jour tous les quinze jours, avec leur téléphone quand il est connu.</p></div>
     <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 5 5L14 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><b>Phoning</b><p>Des campagnes tirées de la carte, une liste par appelant, l’issue de chaque appel en un geste, le suivi en direct.</p></div>
     <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4m8-4v4"/></svg><b>Agenda et tournées</b><p>Les rendez-vous à venir de chaque commercial, l’ordre de passage, les temps de route et les créneaux libres.</p></div>
     <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg><b>Le meilleur créneau</b><p>Un rendez-vous à poser ? Gonyali propose le jour et l’heure qui collent aux tournées déjà prévues.</p></div>
+    <div><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11m5.3 9V5m5.4 15v-7M20 20V8"/></svg><b>Pilotage</b><p>Appels, rendez-vous et ventes par équipe et par région, la qualité de chaque rendez-vous, et l’export pour le point d’équipe.</p></div>
   </div>
   <footer class="accueil-pied">
     <p class="signature">Gonyali by Serhat. Pensé et conçu par <b>Serhat ERKUL</b>.</p>
@@ -686,7 +679,6 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
     <div class="poignee" id="poignee"></div>
     <header class="panneau-tete" id="panneau-tete">
       <span class="marque">{{LOGO}}<b>Gonyali</b><span>by Serhat</span></span>
-      <span class="badge-exemple">Exemple</span>
       <button class="btn btn-rond btn-texte" id="b-equipe" type="button" aria-label="Partager avec l'équipe"></button>
       <button class="btn btn-rond btn-texte" id="b-importer" type="button" aria-label="Importer des fichiers"></button>
       <button class="btn btn-rond btn-texte" id="b-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" aria-label="Données et réglages"></button>
@@ -725,7 +717,6 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
     <p class="compteur verre" id="compteur"></p>
     <div class="legende verre" id="legende"></div>
   </div>
-  <p class="bandeau-exemple" id="bandeau-exemple" hidden>Données d’exemple, toutes fictives</p>
 </main>
 
 <input type="file" id="f-import" accept=".xlsx,.xlsm,.csv,.txt,.ics,.json" multiple hidden>

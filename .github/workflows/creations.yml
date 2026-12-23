@@ -1,10 +1,10 @@
 # Créations récentes : la carte des entreprises de France créées depuis moins de deux ans, remise à jour le 2 et le 16
-# de chaque mois, puis publication du site avec ses données.
+# de chaque mois, et rangée dans le coffre privé du serveur ; puis publication du site, qui ne contient aucune donnée.
 #
 # Le 2 : nouveau stock mensuel de l'Insee, passage complet. Le 16 : les créations des quinze derniers jours par l'API Sirene,
 # si le secret INSEE_CLE est posé (sans lui, rien de neuf entre deux stocks).
-# Les données vivent dans la branche « donnees », remplacée à chaque édition (une seule version, pas d'historique).
-# Chaque envoi sur main republie le site avec les dernières données, une fois GitHub Pages réglé sur « GitHub Actions ».
+# Les données vivent dans un dossier privé, lu par les seuls membres connectés (outils/creations/coffre.py) : ni le dépôt ni le site
+# n'en gardent de copie. Chaque envoi sur main republie le site.
 
 name: Créations récentes
 
@@ -36,6 +36,7 @@ jobs:
     outputs:
       donnees: ${{ steps.d.outputs.donnees }}
       mode: ${{ steps.d.outputs.mode }}
+      transfert: ${{ steps.d.outputs.transfert }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,17 +47,56 @@ jobs:
           AVANT: ${{ github.event.before }}
           MODE_DEMANDE: ${{ github.event.inputs.mode }}
         run: |
-          if ! git ls-remote --exit-code --heads origin donnees >/dev/null; then
-            echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=complet" >> "$GITHUB_OUTPUT"; exit 0
+          if git ls-remote --exit-code --heads origin donnees >/dev/null && git fetch -q --depth 1 origin donnees && git cat-file -e FETCH_HEAD:site/index.json 2>/dev/null; then
+            echo "transfert=oui" >> "$GITHUB_OUTPUT"
           fi
           if [ "$EVENEMENT" = "schedule" ]; then echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=auto" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$EVENEMENT" = "workflow_dispatch" ]; then echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=${MODE_DEMANDE:-auto}" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ -n "$AVANT" ] && [ "$AVANT" != "0000000000000000000000000000000000000000" ] \
-             && git diff --name-only "$AVANT" HEAD | grep -qE '^(outils/creations/|\.github/workflows/creations\.yml)'; then
+             && git diff --name-only "$AVANT" HEAD | grep -qE '^outils/creations/(construire\.py|coordonnees\.py|naf-2008\.json|retraits\.txt)$'; then
             echo "donnees=oui" >> "$GITHUB_OUTPUT"; echo "mode=complet" >> "$GITHUB_OUTPUT"
           else
             echo "donnees=non" >> "$GITHUB_OUTPUT"; echo "mode=" >> "$GITHUB_OUTPUT"
           fi
+
+  # Une fois : l'édition encore publique (branche donnees, publications passées) passe dans le coffre et disparaît du dépôt.
+  transferer:
+    needs: decider
+    if: needs.decider.outputs.transfert == 'oui'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install requests==2.32.5
+      - name: Vers le coffre
+        run: |
+          git fetch -q --depth 1 origin donnees
+          mkdir -p "$RUNNER_TEMP/d" && git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/d"
+          if python outils/creations/coffre.py vide; then python outils/creations/coffre.py deposer "$RUNNER_TEMP/d"; fi
+          python outils/creations/coffre.py prendre "$RUNNER_TEMP/verif"
+          python - "$RUNNER_TEMP" <<'P'
+          import json, os, sys
+          t = sys.argv[1]
+          a, b = (json.load(open(os.path.join(t, d, "site", "index.json"), encoding="utf-8")) for d in ("d", "verif"))
+          assert a["total"] == b["total"] and a["tuiles"] == b["tuiles"]
+          for x in a["tuiles"]:
+              n = "%d-%d-%d.tsv.gz" % tuple(x[:3])
+              assert open(os.path.join(t, "d", "site", "t", n), "rb").read() == open(os.path.join(t, "verif", "site", "t", n), "rb").read(), n
+          print("Coffre vérifié :", len(a["tuiles"]), "tuiles identiques.")
+          P
+      - name: Vider les copies publiques
+        env:
+          DEPOT: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/vide" && cd "$RUNNER_TEMP/vide"
+          echo "Les données sont dans un coffre privé, réservé aux membres." > LISEZMOI.txt
+          git init -q -b donnees
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "Données déplacées dans un coffre privé"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${DEPOT}.git" donnees
+          gh api --paginate "repos/$DEPOT/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired | not) | .id' \
+            | while read -r i; do gh api -X DELETE "repos/$DEPOT/actions/artifacts/$i" || true; done
 
   # Les téléphones, mails et sites : sources gratuites réunies à part. Si elles manquent, l'édition garde les coordonnées précédentes.
   coordonnees:
@@ -83,8 +123,8 @@ jobs:
           retention-days: 1
 
   donnees:
-    needs: [decider, coordonnees]
-    if: always() && needs.decider.outputs.donnees == 'oui'
+    needs: [decider, coordonnees, transferer]
+    if: always() && needs.decider.outputs.donnees == 'oui' && needs.transferer.result != 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -97,10 +137,7 @@ jobs:
       - name: Édition précédente
         run: |
           mkdir -p "$RUNNER_TEMP/precedent"
-          if git ls-remote --exit-code --heads origin donnees >/dev/null; then
-            git fetch --depth 1 origin donnees
-            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/precedent"
-          fi
+          python outils/creations/coffre.py prendre "$RUNNER_TEMP/precedent"
       - uses: actions/download-artifact@v5
         continue-on-error: true
         with:
@@ -112,19 +149,11 @@ jobs:
         run: |
           python outils/creations/construire.py --precedent "$RUNNER_TEMP/precedent" --sortie "$RUNNER_TEMP/sortie" \
             --mode "${{ needs.decider.outputs.mode }}" --travail "$RUNNER_TEMP/sirene" --coordonnees "$RUNNER_TEMP/lieux"
-      - name: Remplacer la branche donnees
-        env:
-          DEPOT: ${{ github.repository }}
-          JETON: ${{ github.token }}
+      - name: Déposer dans le coffre
         run: |
           cd "$RUNNER_TEMP/sortie"
-          if [ -e .rien ]; then echo "Rien de neuf : la branche donnees ne change pas."; exit 0; fi
-          git init -q -b donnees
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -q -m "Créations récentes, édition du $(python3 -c 'import json; print(json.load(open("site/index.json"))["edition"])')"
-          git push -q -f "https://x-access-token:${JETON}@github.com/${DEPOT}.git" donnees
+          if [ -e .rien ]; then echo "Rien de neuf : le coffre ne change pas."; exit 0; fi
+          python "$GITHUB_WORKSPACE/outils/creations/coffre.py" deposer "$RUNNER_TEMP/sortie"
           echo "### Créations récentes" >> "$GITHUB_STEP_SUMMARY"
           python3 -c 'import json; i = json.load(open("site/index.json")); print("Édition du %s (stock du %s, passage %s) : %d entreprises, dont %d nouvelles depuis le %s ; %d tuiles ; %d sans position." % (i["edition"], i["stock"], i["passage"], i["total"], i["nouvelles"], i["depuis"], len(i["tuiles"]), i["sansPosition"]))' >> "$GITHUB_STEP_SUMMARY"
       - name: Garder la programmation active
@@ -134,8 +163,8 @@ jobs:
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/creations.yml/enable" || true
 
   publier:
-    needs: [decider, donnees]
-    if: always() && needs.decider.result == 'success' && (needs.donnees.result == 'success' || needs.donnees.result == 'skipped')
+    needs: [decider, transferer, donnees]
+    if: always() && needs.decider.result == 'success' && needs.transferer.result != 'failure' && needs.donnees.result != 'failure'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -159,13 +188,7 @@ jobs:
         run: |
           mkdir -p _site
           git archive HEAD | tar -x -C _site
-          rm -rf _site/.github
-          if git ls-remote --exit-code --heads origin donnees >/dev/null; then
-            git fetch --depth 1 origin donnees
-            mkdir -p _site/donnees/creations "$RUNNER_TEMP/d"
-            git archive FETCH_HEAD site | tar -x -C "$RUNNER_TEMP/d"
-            cp -r "$RUNNER_TEMP/d/site/." _site/donnees/creations/
-          fi
+          rm -rf _site/.github _site/donnees
           du -sh _site
       - uses: actions/upload-pages-artifact@v5
         if: steps.pages.outputs.type == 'workflow'

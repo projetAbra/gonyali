@@ -112,6 +112,7 @@ function dessinerTableau(ouverture) {
   const ecran = $("#tableau");
   if (ecran.hidden) return;
   const corpsAvant = $(".tableau-corps", ecran), haut = corpsAvant ? corpsAvant.scrollTop : 0;
+  const menuOuvert = !!$(".menu-colonnes[open]", ecran);   // une synchronisation ne referme pas ce qu'on est en train de régler
   vider(ecran);
   const lignes = lignesTableau(), cols = colonnesVisibles(), choisis = tableauUi.choisis;
   // Ce qui n'est plus dans la sélection ne reste pas coché.
@@ -122,7 +123,7 @@ function dessinerTableau(ouverture) {
   tous.indeterminate = choisis.size > 0 && choisis.size < lignes.length;
   tous.addEventListener("change", () => { if (tous.checked) lignes.forEach((p) => choisis.add(p.id)); else choisis.clear(); dessinerTableau(); });
   // Les colonnes : une case par colonne, gardée sur l'appareil.
-  const menuColonnes = h("details", { class: "menu-colonnes" }, h("summary", { class: "btn btn-petit" }, icone("reglages"), "Colonnes"),
+  const menuColonnes = h("details", { class: "menu-colonnes", open: menuOuvert || null }, h("summary", { class: "btn btn-petit" }, icone("reglages"), "Colonnes"),
     h("div", { class: "liste-colonnes" }, COLONNES_TABLEAU.filter((c) => !c.fixe && (!c.equipe || partageActif())).map((c) => h("label", { class: "ligne" },
       h("input", { type: "checkbox", checked: tableauUi.colonnes.includes(c.k) || null, onchange: (ev) => {
         tableauUi.colonnes = ev.target.checked ? tableauUi.colonnes.concat(c.k) : tableauUi.colonnes.filter((k) => k !== c.k);

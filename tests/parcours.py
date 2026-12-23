@@ -162,6 +162,9 @@ def parcours(page, url, suffixe, mobile):
     page.wait_for_timeout(4000)
     page.screenshot(path=str(CAPTURES / ("01-accueil-" + suffixe + ".png")))
 
+    import equipe as eq
+    eq.creer_espace(page, url + "?espace")
+
     # L'import : un export récent (avec positions) et un ancien (à placer), avec un doublon.
     page.locator("#f-import").set_input_files([str(FICHIER_CHERBOURG), str(FICHIER_CAEN)])
     expect(page.locator("#app")).to_be_visible(timeout=15000)
@@ -389,11 +392,14 @@ def parcours(page, url, suffixe, mobile):
     expect(page.locator("#v-phoning .campagne")).to_have_count(1)
     expect(page.locator("#v-phoning .campagne")).to_contain_text("2 appelés sur %d" % len(avec_tel))
 
-    # Tout effacer, puis réimporter les deux exports : les statuts et les rendez-vous reviennent.
-    page.locator("#b-menu").click()
-    page.get_by_role("menuitem", name="Effacer toutes les données").click()
-    dlg.get_by_role("button", name="Tout effacer").click()
-    expect(page.get_by_role("heading", name="Chaque rendez-vous trouve sa route.")).to_be_visible(timeout=10000)
+    # Un autre appareil, un espace neuf : les deux exports réimportés ramènent les statuts et les rendez-vous.
+    page.context.unroute_all()
+    page.context.route("**/*", router)
+    eq.brancher(page.context, eq.FauxSupabase())
+    page.evaluate("""() => new Promise((ok) => { const r = indexedDB.open("gonyali", 1); r.onsuccess = () => {
+      const tx = r.result.transaction("kv", "readwrite"); tx.objectStore("kv").clear(); tx.oncomplete = () => ok(1); }; })""")
+    page.goto("about:blank")
+    eq.creer_espace(page, url)
     page.locator("#f-import").set_input_files([str(export_prospects), str(export_agenda)])
     expect(page.locator("#compteur")).to_contain_text("%d prospect" % len(avec_tel), timeout=15000)
     expect(page.get_by_text(re.compile(r"7 rendez-vous ajoutés dans l.agenda"))).to_be_visible(timeout=15000)
@@ -421,6 +427,8 @@ def main():
             options.pop("default_browser_type", None)
             ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", accept_downloads=True, service_workers="block", **options)
             ctx.route("**/*", router)
+            import equipe as eq
+            eq.brancher(ctx, eq.FauxSupabase())
             page = ctx.new_page()
             parcours(page, url, suffixe, mobile)
             ctx.close()

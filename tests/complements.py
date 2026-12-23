@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import parcours as base  # noqa: E402
+import equipe as eq  # noqa: E402
 
 
 def main():
@@ -24,6 +25,7 @@ def main():
         # 1. L'application installable : le service worker s'enregistre et garde une copie de la page.
         ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", viewport={"width": 1280, "height": 800}, accept_downloads=True)
         ctx.route("**/*", base.router)
+        eq.brancher(ctx, eq.FauxSupabase())
         page = ctx.new_page()
         page.on("pageerror", lambda e: erreurs.append(str(e)))
         page.goto(url)
@@ -36,52 +38,56 @@ def main():
         page.wait_for_function("() => caches.keys().then((l) => l.some((k) => k.startsWith('gonyali-')))", timeout=10000)
         print("Application installable : OK (portée %s)." % portee)
 
-        # 2. La sauvegarde de l'exemple, l'effacement, puis la restauration par le bouton d'import.
-        page.locator("#b-exemple").click()
-        expect(page.locator("#app")).to_be_visible()
+        # 2. La sauvegarde, puis sa restauration dans un autre espace, sur un autre appareil.
+        eq.creer_espace(page, url + "?espace")
+        page.locator("#f-import").set_input_files([str(base.FICHIER_CHERBOURG)])
+        expect(page.locator("#compteur")).to_contain_text("60 prospects", timeout=15000)
+        page.locator("#v-prospects").get_by_role("button", name="Lancer une campagne").click()
+        page.locator("#dialogue").get_by_label("Nom").fill("Campagne sauvegardée")
+        page.locator("#dialogue").get_by_label("Appelants").fill("Inès")
+        page.locator("#dialogue .actions .btn-plein").click()
         page.locator("#b-menu").click()
         with page.expect_download() as d:
             page.get_by_role("menuitem", name="Sauvegarder toutes les données").click()
-        chemin = pathlib.Path(d.value.path())
-        sauvegarde = json.loads(chemin.read_text(encoding="utf-8"))
-        n = len(sauvegarde["prospects"])
         copie = base.ESSAIS / "Gonyali sauvegarde.json"
-        copie.write_text(chemin.read_text(encoding="utf-8"), encoding="utf-8")
-        page.locator("#b-menu").click()
-        page.get_by_role("menuitem", name="Effacer toutes les données").click()
-        page.locator("#dialogue").get_by_role("button", name="Tout effacer").click()
-        expect(page.get_by_role("heading", name="Chaque rendez-vous trouve sa route.")).to_be_visible(timeout=10000)
+        copie.write_text(pathlib.Path(d.value.path()).read_text(encoding="utf-8"), encoding="utf-8")
+        assert len(json.loads(copie.read_text(encoding="utf-8"))["prospects"]) == 60
+        ctx.close()
+        ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", viewport={"width": 1280, "height": 800}, service_workers="block")
+        ctx.route("**/*", base.router)
+        eq.brancher(ctx, eq.FauxSupabase())
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: erreurs.append(str(e)))
+        eq.creer_espace(page, url)
         page.locator("#f-import").set_input_files(str(copie))
         page.locator("#dialogue").get_by_role("button", name="Restaurer").click()
-        caches = sum(1 for e in sauvegarde["etats"].values() if e.get("statut") in ("opposition", "client"))
-        expect(page.locator("#compteur")).to_contain_text("%d prospects" % (n - caches), timeout=10000)
+        expect(page.locator("#compteur")).to_contain_text("60 prospects", timeout=10000)
         page.locator("#o-phoning").click()
         expect(page.locator("#v-phoning .campagne")).to_have_count(1)
-        print("Sauvegarde et restauration : OK (%d prospects)." % n)
+        print("Sauvegarde et restauration : OK (60 prospects).")
 
-        # 3. Une extraction déposée par un autre outil à la même adresse : proposée à l'accueil, importée d'un geste.
-        page.locator("#b-menu").click()
-        page.get_by_role("menuitem", name="Effacer toutes les données").click()
-        page.locator("#dialogue").get_by_role("button", name="Tout effacer").click()
-        expect(page.get_by_role("heading", name="Chaque rendez-vous trouve sa route.")).to_be_visible(timeout=10000)
+        # 3. Une extraction déposée par un autre outil à la même adresse : proposée au membre connecté, importée d'un geste.
+        ctx.close()
+        ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", viewport={"width": 1280, "height": 800}, service_workers="block")
+        ctx.route("**/*", base.router)
+        eq.brancher(ctx, eq.FauxSupabase())
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: erreurs.append(str(e)))
+        page.goto(url)
         octets = list(base.FICHIER_CHERBOURG.read_bytes())
         page.evaluate("""(octets) => new Promise((ok) => {
             const r = indexedDB.open("extractions-partagees", 1);
-            r.onupgradeneeded = () => r.result.createObjectStore("fichiers");
+            r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("fichiers")) r.result.createObjectStore("fichiers"); };
             r.onsuccess = () => { const tx = r.result.transaction("fichiers", "readwrite");
               tx.objectStore("fichiers").put({ nom: "Extraction Cherbourg-en-Cotentin 40 km 2026-12-14.xlsx", titre: "Cherbourg-en-Cotentin, 40 km", lignes: 60,
                 le: new Date().toISOString(), octets: new Uint8Array(octets) }, "derniere");
               tx.oncomplete = () => { r.result.close(); ok(); }; };
         })""", octets)
         page.reload()
-        bouton = page.locator("#b-reprise")
-        expect(bouton).to_be_visible(timeout=10000)
-        expect(bouton).to_contain_text(re.compile(r"Reprendre la dernière extraction \(60 entreprises, Cherbourg-en-Cotentin, 40 km\)"))
-        bouton.click()
+        expect(page.locator("#b-connexion")).to_be_visible()
+        eq.creer_espace(page, url + "?espace")
+        page.locator(".toast", has_text="Une extraction de").get_by_role("button", name=re.compile("L.importer")).click()
         expect(page.locator("#compteur")).to_contain_text("60 prospects", timeout=15000)
-        page.reload()
-        expect(page.locator("#app")).to_be_visible(timeout=10000)
-        expect(page.locator("#b-reprise")).to_be_hidden()
         page.locator("#b-menu").click()
         expect(page.get_by_role("menuitem", name="Reprendre la dernière extraction")).to_have_count(0)
         print("Reprise de la dernière extraction : OK.")

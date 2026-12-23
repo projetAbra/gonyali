@@ -1,5 +1,5 @@
 /* Le démarrage : l'accueil, l'import des fichiers (prospects et rendez-vous), le placement sur la carte, le menu,
-   l'apparence, la recherche rapide, la feuille glissante sur téléphone, et l'exemple. */
+   l'apparence, la recherche rapide, la feuille glissante sur téléphone. Tout est réservé aux membres d'un espace. */
 
 /* ---------- La feuille glissante (téléphone et tablette) ---------- */
 const feuille = {
@@ -61,6 +61,7 @@ const feuille = {
 /* ---------- L'import : des prospects, des rendez-vous, ou les deux ---------- */
 let importEnCours = false;
 async function importer(fichiers) {
+  if (!partageActif()) { toast("Connectez-vous pour importer des fichiers.", "erreur"); return; }
   fichiers = Array.from(fichiers || []);
   const sauvegardes = fichiers.filter((f) => /\.json$/i.test(f.name));
   if (sauvegardes.length) { await restaurerFichier(sauvegardes[0]); fichiers = fichiers.filter((f) => !sauvegardes.includes(f)); if (!fichiers.length) return; }
@@ -76,7 +77,6 @@ async function importer(fichiers) {
   let total = 0, ajoutes = 0, completes = 0, rdvAjoutes = 0, rdvMajs = 0;
   const erreurs = [];
   try {
-    if (etat.exemple) { await toutEffacer(true); etat.exemple = false; agendaUi.plans.clear(); }
     for (const fichier of fichiers) {
       try {
         const feuilles = await lireFichier(fichier);
@@ -209,6 +209,7 @@ async function placerManquants() {
 /* ---------- L'outil ---------- */
 let appPrete = false;
 function ouvrirApp(vague) {
+  if (!partageActif()) { montrerAccueil(); return; }
   const acc = $("#accueil"), app = $("#app");
   if (scene.quitter) { scene.quitter(); scene.quitter = null; }
   if (!appPrete) {
@@ -229,8 +230,6 @@ function ouvrirApp(vague) {
     appPrete = true;
   } else app.hidden = false;
   if (!acc.hidden) anim.sortie(acc, { duree: .25 }).then(() => { acc.hidden = true; });
-  $("#bandeau-exemple").hidden = !etat.exemple;
-  $("#panneau").classList.toggle("exemple", !!etat.exemple);
   carte.lireCouleurs();
   carte.construirePoints();
   carte.legende();
@@ -306,7 +305,7 @@ function ouvrirMenu() {
     h("hr"),
     item("reglages", "Apparence : " + THEMES[t][1], () => { const s = THEMES[(t + 1) % THEMES.length][0]; appliquerTheme(s); stock.ecrire("theme", s); toast("Apparence " + THEMES[(t + 1) % THEMES.length][1] + "."); }),
     item("recherche", "Recherche rapide (Ctrl K)", () => ouvrirPalette()),
-    item("poubelle", partage.espace ? "Effacer les données de cet appareil" : "Effacer toutes les données", () => effacerTout()),
+    item("poubelle", "Effacer les données de cet appareil", () => effacerTout()),
     h("hr"),
     h("p", { class: "signature" }, NOM_OUTIL + ". " + SIGNATURE + ".")
   ]);
@@ -383,25 +382,17 @@ function historique() {
     h("p", { class: "aide" }, "Au total : " + pluriel(etat.prospects.length, "prospect") + ", dont " + fmt.format(etat.prospects.filter((p) => p.lat !== null).length) + " sur la carte, et " + pluriel(etat.rdvs.length, "rendez-vous", "rendez-vous") + " dans l'agenda.")));
 }
 async function effacerTout() {
-  if (partage.espace) {
-    const ok = await dialogue("Effacer les données de cet appareil ?", h("p", null, "Les données de l'espace « " + partage.espace.nom + " » restent dans l'espace : elles reviennent sur cet appareil dans la foulée. Utile si l'appareil affiche des données incohérentes."),
-      [{ texte: "Annuler", valeur: false }, { texte: "Effacer et recharger", valeur: true, classe: "btn-danger" }]);
-    if (!ok) return;
-    await toutEffacer(true);
-    location.reload();
-    return;
-  }
-  const ok = await dialogue("Effacer toutes les données ?", h("p", null, "Les prospects importés, leurs statuts et notes, les campagnes, l'équipe et l'agenda seront effacés de cet appareil. Vos fichiers Excel ne sont pas touchés. Pensez à exporter d'abord ce que vous voulez garder, ou à sauvegarder toutes les données."),
-    [{ texte: "Annuler", valeur: false }, { texte: "Tout effacer", valeur: true, classe: "btn-danger" }]);
+  const ok = await dialogue("Effacer les données de cet appareil ?", h("p", null, "Les données de l'espace « " + partage.espace.nom + " » restent dans l'espace : elles reviennent sur cet appareil dans la foulée. Utile si l'appareil affiche des données incohérentes."),
+    [{ texte: "Annuler", valeur: false }, { texte: "Effacer et recharger", valeur: true, classe: "btn-danger" }]);
   if (!ok) return;
-  await toutEffacer();
+  await toutEffacer(true);
   location.reload();
 }
 
 /* ---------- La recherche rapide (Ctrl K ou ⌘ K) ---------- */
 function ouvrirPalette() {
   const pal = $("#palette"), v = $("#voile");
-  if (!appPrete || !pal.hidden) return;
+  if (!appPrete || !partageActif() || !pal.hidden) return;
   vider(pal);
   const champ = h("input", { type: "search", placeholder: "Un prospect, une action, ou « boulangeries Caen moins de 6 mois »", "aria-label": "Recherche rapide" });
   const ul = h("ul", { role: "listbox" });
@@ -456,115 +447,26 @@ function ouvrirPalette() {
   champ.focus();
 }
 
-/* ---------- L'exemple : des prospects, une équipe, une campagne et un agenda, tous fictifs, autour de Caen ---------- */
-function prospectsExemple() {
-  const al = alea(14);
-  const villes = [["Caen", "14000", 49.1829, -0.3707, 34], ["Hérouville-Saint-Clair", "14200", 49.2047, -0.3267, 10], ["Ifs", "14123", 49.1395, -0.3485, 7], ["Mondeville", "14120", 49.1745, -0.3225, 7],
-    ["Bayeux", "14400", 49.2765, -0.7024, 12], ["Lisieux", "14100", 49.1466, 0.2259, 12], ["Falaise", "14700", 48.8952, -0.194, 8], ["Ouistreham", "14150", 49.2794, -0.2589, 7],
-    ["Vire Normandie", "14500", 48.8386, -0.8889, 8], ["Honfleur", "14600", 49.419, 0.233, 6], ["Cabourg", "14390", 49.2833, -0.1167, 5], ["Courseulles-sur-Mer", "14470", 49.3333, -0.45, 4],
-    ["Bretteville-sur-Odon", "14760", 49.1667, -0.4167, 4], ["Argences", "14370", 49.1333, -0.1667, 3]];
-  const metiers = [["Boulangerie", "10.71C", "Boulangerie et boulangerie-pâtisserie"], ["Garage", "45.20A", "Entretien et réparation de véhicules automobiles légers"], ["Salon de coiffure", "96.02A", "Coiffure"],
-    ["Plomberie", "43.22A", "Travaux d'installation d'eau et de gaz en tous locaux"], ["Restaurant", "56.10A", "Restauration traditionnelle"], ["Cabinet comptable", "69.20Z", "Activités comptables"],
-    ["Électricité", "43.21A", "Travaux d'installation électrique dans tous locaux"], ["Institut de beauté", "96.02B", "Soins de beauté"], ["Agence immobilière", "68.31Z", "Agences immobilières"],
-    ["Conseil", "70.22Z", "Conseil pour les affaires et autres conseils de gestion"], ["Fleuriste", "47.76Z", "Commerce de détail de fleurs, plantes, graines, engrais"], ["Menuiserie", "43.32A", "Travaux de menuiserie bois et PVC"],
-    ["Café", "56.30Z", "Débits de boissons"], ["Taxi", "49.32Z", "Transports de voyageurs par taxis"], ["Kinésithérapie", "86.90E", "Activités des professionnels de la rééducation"]];
-  const noms = ["Martin", "Lefèvre", "Duval", "Leroy", "Moreau", "Simon", "Laurent", "Michel", "Garcia", "Bernard", "Petit", "Roux", "Fournier", "Girard", "Bonnet", "Lambert", "Fontaine", "Rousseau", "Vincent", "Muller", "Lemoine", "Marie", "Hébert", "Lecomte"];
-  const prenoms = ["Camille", "Julien", "Sophie", "Thomas", "Laura", "Nicolas", "Emma", "Hugo", "Léa", "Antoine", "Chloé", "Maxime", "Manon", "Lucas", "Inès"];
-  const effectifs = ["Sans salarié", "Sans salarié", "1 ou 2 salariés", "3 à 5 salariés", "6 à 9 salariés", "10 à 19 salariés", "Non renseigné"];
-  const l = [];
-  let k = 0;
-  const auj = new Date();
-  villes.forEach(([ville, cp, lat, lon, n]) => {
-    for (let i = 0; i < n; i++) {
-      const m = metiers[Math.floor(al() * metiers.length)], nom = noms[Math.floor(al() * noms.length)];
-      const age = Math.floor(Math.pow(al(), 1.3) * 30);
-      const d = new Date(auj.getFullYear(), auj.getMonth() - age, 1 + Math.floor(al() * 27));
-      const enseigne = al() < .4 ? m[0] + " " + nom : "";
-      const sig = [enseigne ? "enseigne" : "", al() < .3 ? "salariés" : "", al() < .2 ? "local ouvert en " + fmtMois.format(new Date(d.getFullYear(), d.getMonth() + 1, 1)) : ""].filter(Boolean);
-      const tel = al() < .62 ? "06 39 98 " + String(10 + (k % 90)).padStart(2, "0") + " " + String(10 + Math.floor(k / 90) * 7 % 90).padStart(2, "0") : "";
-      l.push({ nom: (m[0] === "Conseil" ? "SAS " : "") + (al() < .5 ? nom.toUpperCase() + " " + m[0].toUpperCase() : m[0].toUpperCase() + " " + nom.toUpperCase()) + " EXEMPLE",
-        enseigne, siren: String(900100000 + k * 37).slice(0, 9), siret: "", tel, mail: tel && al() < .4 ? "contact@" + normaliser(nom).replace(/\s/g, "") + "-exemple.fr" : "", site: "", source: tel ? "Données d'exemple" : "",
-        creation: isoLocal(d), activite: m[2], naf: m[1], effectif: effectifs[Math.floor(al() * effectifs.length)], dirigeant: prenoms[Math.floor(al() * prenoms.length)] + " " + nom, qualite: "Gérant",
-        adresse: (1 + Math.floor(al() * 80)) + " rue de l'Exemple " + cp + " " + ville.toUpperCase(), cp, ville, insee: "",
-        lat: lat + (al() - .5) * .035, lon: lon + (al() - .5) * .05, geo: "fichier", etab: 1, signes: majuscule(sig.join(", ")), origines: ["Exemple"] });
-      k++;
-    }
-  });
-  return l;
+/* ---------- Réservé aux membres ----------
+   Sans compte dans un espace, Gonyali ne montre que sa page de présentation. Les données, elles, sont gardées par le serveur :
+   il ne répond qu'aux membres (l'espace d'équipe comme la carte des créations récentes). */
+function montrerAccueil() {
+  if (appPrete) {
+    fermerMenu();
+    ["#appels", "#tableau", "#palette", "#app"].forEach((x) => { $(x).hidden = true; });
+  }
+  const acc = $("#accueil");
+  if (window.gsap) gsap.set(acc, { clearProps: "all" });
+  if (!acc.hidden && scene.quitter) return;
+  acc.hidden = false;
+  requestAnimationFrame(accueilScene);
 }
-function equipeEtAgendaExemple() {
-  const al = alea(21);
-  const agence = { label: "Agence de Caen (exemple)", lat: 49.1829, lon: -0.3707 };
-  const camille = { id: "v-exemple-1", nom: "Camille", agence: Object.assign({}, agence), domicile: { label: "Domicile à Ouistreham (exemple)", lat: 49.2794, lon: -0.2589 }, habituel: "agence", debut: "08:30", fin: "18:30" };
-  const hugo = { id: "v-exemple-2", nom: "Hugo", agence: Object.assign({}, agence), domicile: { label: "Domicile à Bayeux (exemple)", lat: 49.2765, lon: -0.7024 }, habituel: "domicile", debut: "08:30", fin: "18:00" };
-  const base = (com) => lieuDe(com, lieuHabituel(com));
-  etat.equipe = { commerciaux: [camille, hugo], appelants: ["Inès", "Nathan"] };
-  etat.journees = {};
-  // La campagne : les créations de moins d'un an avec un téléphone, réparties par secteur.
-  const cibles = etat.prospects.filter((p) => p.tel && p.mois !== null && p.mois < 12).sort((a, b) => b.score - a.score).slice(0, 72);
-  const c = { id: "c-exemple", nom: "Créations récentes, Calvados", creeLe: new Date(Date.now() - 3 * 86400000).toISOString(), objectif: 10, appelants: ["Inès", "Nathan"], facon: "secteur",
-    ids: cibles.map((p) => p.id), attribution: repartir(cibles, ["Inès", "Nathan"], "secteur"), description: "Données d'exemple." };
-  etat.campagnes = [c];
-  // Des appels déjà passés, sur les trois derniers jours.
-  const issues = ["injoignable", "rdv", "rappeler", "refus", "injoignable", "rdv", "injoignable", "refus", "rappeler", "rdv", "injoignable", "opposition", "rdv", "injoignable",
-    "refus", "rappeler", "rdv", "injoignable", "refus", "rdv", "injoignable", "rappeler", "refus", "injoignable", "rdv", "injoignable", "refus", "injoignable"];
-  const appeles = cibles.slice().sort(() => al() - .5).slice(0, issues.length);
-  const quand = (jours, minutes) => {
-    const d = new Date(); d.setDate(d.getDate() - jours); d.setHours(9, 0, 0, 0); d.setMinutes(d.getMinutes() + minutes);
-    if (d.getTime() > Date.now() - 600000) d.setTime(Date.now() - 600000 - minutes * 1000);
-    return d.toISOString();
-  };
-  const auj = aujourdhui();
-  const pris = [];
-  appeles.forEach((p, i) => {
-    const issue = issues[i], jours = i % 3 === 0 ? 0 : 1 + (i % 3), le = quand(jours, 20 + (i * 17) % 400);
-    const e = { statut: issue, appels: [{ le, issue, par: c.attribution[p.id] || "", campagne: c.id }], maj: le, rappel: "", note: "" };
-    if (issue === "rappeler") e.rappel = i % 2 ? auj : ajouterJours(auj, 2);
-    if (issue === "injoignable" && i % 4 === 0) e.appels.unshift({ le: quand(jours + 1, 30), issue: "injoignable", par: c.attribution[p.id] || "", campagne: c.id });
-    if (issue === "rdv") { e.note = "Intéressé, à voir sur place."; pris.push(p); }
-    etat.etats[p.id] = e;
-  });
-  // L'agenda : les rendez-vous pris au phoning, plus quelques autres, sur les prochains jours ouvrés.
-  const jours = [];
-  for (let j = 0; jours.length < 6 && j < 14; j++) { const d = ajouterJours(auj, j), js = jourSemaine(d); if (js > 0 && js < 6 && !(j === 0 && maintenantMinutes() > 15 * 60)) jours.push(d); }
-  const autres = etat.prospects.filter((p) => p.tel && !etat.etats[p.id]);
-  const loin = (p, x) => km(p.lat, p.lon, x.lat, x.lon);
-  // Chaque rendez-vous pris au phoning va au commercial le plus proche ; le reste de ses journées se remplit autour.
-  const reserves = new Map([[camille.id, []], [hugo.id, []]]);
-  pris.forEach((p) => reserves.get(loin(p, base(camille)) <= loin(p, base(hugo)) ? camille.id : hugo.id).push(p));
-  const utilises = new Set();
-  const modeles = [["09:30", "11:00", "14:30"], ["10:00", "14:00", "16:00"], ["09:00", "15:30"]];
-  const rdvs = [];
-  jours.forEach((d, j) => [camille, hugo].forEach((com, k) => {
-    const heures = modeles[(j + k) % modeles.length];
-    const reserve = reserves.get(com.id).filter((p) => !utilises.has(p.id));
-    const voisins = autres.filter((p) => !utilises.has(p.id)).sort((a, b) => loin(a, base(com)) - loin(b, base(com))).slice(0, 40);
-    const ancre = reserve[0] || voisins[Math.floor(al() * Math.min(12, voisins.length))];
-    if (!ancre) return;
-    const autour = reserve.slice(1).concat(voisins).filter((p) => p !== ancre).sort((a, b) => loin(a, ancre) - loin(b, ancre));
-    const choisis = [ancre].concat(autour.slice(0, heures.length - 1));
-    // Dans l'ordre de passage le plus court depuis le départ.
-    const ordre = ordreCourt([[base(com).lat, base(com).lon]].concat(choisis.map((p) => [p.lat, p.lon])), true).slice(1).map((x) => choisis[x - 1]);
-    ordre.forEach((p, i) => {
-      utilises.add(p.id);
-      rdvs.push({ id: "r-exemple-" + rdvs.length, type: "rdv", date: d, heure: heures[i], duree: 60, commercial: com.id, prospectId: p.id, titre: nomAffiche(p), adresse: p.adresse, cp: p.cp, ville: p.ville, tel: p.tel,
-        lat: p.lat, lon: p.lon, note: i === 0 ? "Présenter l'offre, apporter la plaquette." : "", statut: "prevu", source: "exemple", campagne: pris.includes(p) ? c.id : "", creeLe: new Date().toISOString() });
-      if (!etat.etats[p.id]) etat.etats[p.id] = { statut: "rdv", maj: new Date().toISOString() };
-    });
-  }));
-  etat.rdvs = rdvs;
-  etat.agenda = { commercial: camille.id, date: jours[0] || auj };
-}
-async function lancerExemple() {
-  await toutEffacer(true);
-  agendaUi.plans.clear();
-  // L'exemple reste sur cet appareil : il ne part jamais dans l'espace d'équipe.
-  etat.exemple = true;
-  fusionner(prospectsExemple());
-  equipeEtAgendaExemple();
-  etat.imports.push({ id: "i-exemple", nom: "Exemple", le: new Date().toISOString(), lignes: etat.prospects.length, ajoutes: etat.prospects.length, resume: "Données fictives autour de Caen" });
-  await enregistrerTout();
-  ouvrirApp(true);
+function preparerAccueil() {
+  $("#b-connexion").addEventListener("click", () => ouvrirEspace("connexion"));
+  $("#b-equipe-accueil").addEventListener("click", () => ouvrirEspace("rejoindre"));
+  let message = "";
+  try { message = sessionStorage.getItem("gonyali-message") || ""; sessionStorage.removeItem("gonyali-message"); } catch (e) { /* rien */ }
+  if (message) toast(message, "erreur");
 }
 
 /* ---------- Démarrer ---------- */
@@ -575,28 +477,17 @@ async function demarrer() {
   preparerRappels();
   enregistrerApplication();
   const invitation = codeInvitationDeLAdresse();
-  $("#b-equipe-accueil").addEventListener("click", () => ouvrirEspace(partage.espace ? "" : "rejoindre"));
-  $("#b-creations-accueil").addEventListener("click", async () => {
-    ouvrirApp(false);
-    await creations.pret;
-    if (!creations.actif) await creations.activer(true);
-    ouvrirCreations();
-  });
+  preparerAccueil();
   $("#f-import").addEventListener("change", (e) => { const f = Array.from(e.target.files || []); e.target.value = ""; importer(f); });
-  $("#b-exemple").addEventListener("click", lancerExemple);
   $("#b-menu").replaceChildren(icone("menu"));
   $("#b-menu").addEventListener("click", ouvrirMenu);
   $("#b-importer").replaceChildren(icone("importer"));
   $("#b-importer").addEventListener("click", () => $("#f-import").click());
   // Déposer des fichiers n'importe où.
-  let survols = 0;
-  const marquer = (oui) => { $("#accueil").classList.toggle("survol", oui); };
-  window.addEventListener("dragenter", (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) { survols++; marquer(true); } });
-  window.addEventListener("dragleave", () => { survols = Math.max(0, survols - 1); if (!survols) marquer(false); });
   window.addEventListener("dragover", (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) e.preventDefault(); });
   window.addEventListener("drop", (e) => {
     if (!e.dataTransfer || !e.dataTransfer.files.length) return;
-    e.preventDefault(); survols = 0; marquer(false);
+    e.preventDefault();
     importer(e.dataTransfer.files);
   });
   document.addEventListener("keydown", (e) => {
@@ -607,21 +498,24 @@ async function demarrer() {
   await chargerVues();
   await chargerTerritoires();
   await chargerReglagesEspace();
-  const couche = (await stock.lire("creations")) || {};
-  if (deja) {
+  // Des données d'exemple d'une ancienne version : elles s'en vont, l'outil ne s'ouvre qu'avec un espace.
+  if (etat.exemple) await toutEffacer(true);
+  if (partageActif()) {
     ouvrirApp(false);
-    // Connecté à un espace, on laisse d'abord arriver les positions trouvées par les autres.
-    if (partageActif()) setTimeout(placerManquants, 45000); else placerManquants();
+    // On laisse d'abord arriver les positions trouvées par les autres.
+    setTimeout(placerManquants, 45000);
     placerRdvs();
-  } else if (couche.actif) {
-    // Rien d'importé, mais la carte des créations était ouverte : on y revient directement.
-    ouvrirApp(false);
   } else {
-    $("#accueil").hidden = false;
-    requestAnimationFrame(accueilScene);
+    if (deja && etat.prospects.length) {
+      const l = $("#accueil-local");
+      l.textContent = fr(pluriel(etat.prospects.length, "prospect enregistré", "prospects enregistrés") + " sur cet appareil : connectez-vous pour " + (etat.prospects.length > 1 ? "les" : "le") + " retrouver.");
+      l.hidden = false;
+    }
+    montrerAccueil();
   }
   if (partageActif()) { reprendrePartage(); assurerContoursBientot(); }
-  if (invitation) setTimeout(() => ouvrirEspace("rejoindre", invitation), deja ? 400 : 900);
-  repriseRadar();
+  if (invitation) setTimeout(() => ouvrirEspace("rejoindre", invitation), 900);
+  else if (!partageActif() && /^#creer-espace$/.test(location.hash)) setTimeout(() => ouvrirEspace("creer"), 400);
+  if (partageActif()) repriseRadar();
 }
 demarrer();

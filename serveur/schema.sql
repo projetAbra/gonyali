@@ -739,8 +739,10 @@ declare
   v_id uuid;
   v_code text;
 begin
-  if (select count(*) from public.espaces where cree_le > now() - interval '1 hour') >= 30 then
-    raise exception 'Trop d''espaces créés en peu de temps. Réessayez dans une heure.' using errcode = 'P0001';
+  -- Gonyali est réservé à une équipe : l'espace existe, on n'y entre plus que sur invitation.
+  lock table public.espaces in share row exclusive mode;
+  if exists (select 1 from public.espaces) then
+    raise exception 'La création d''espace est fermée. Demandez un lien d''invitation à votre responsable.' using errcode = 'P0001';
   end if;
   loop
     v_code := public.code_aleatoire();
@@ -784,6 +786,12 @@ $$;
 create or replace function public.est_membre_quelque_part(p_utilisateur uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.membres where utilisateur = p_utilisateur)
+$$;
+
+-- L'appelant fait-il partie d'un espace ? La clé du coffre des créations récentes.
+create or replace function public.suis_membre() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.membres where utilisateur = (select auth.uid()))
 $$;
 
 -- Un administrateur ne remet le mot de passe que d'un membre dont il administre tous les espaces.
@@ -835,4 +843,15 @@ grant execute on function public.modifier_equipe(uuid, uuid, text, uuid, boolean
 grant execute on function public.supprimer_equipe(uuid, uuid) to authenticated;
 grant execute on function public.nouveau_code(uuid) to authenticated;
 grant execute on function public.renommer_espace(uuid, text) to authenticated;
+grant execute on function public.suis_membre() to authenticated;
 grant execute on all functions in schema public to service_role;
+
+-- ---------------------------------------------------------------------------------------------------------
+-- Le coffre des créations récentes : un dossier privé, lu par les seuls membres. La chaîne de mise à jour y écrit par la
+-- fonction « coffre » ; son état de travail (etat/) ne se lit pas depuis l'application.
+-- ---------------------------------------------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit) values ('creations', 'creations', false, 50000000)
+on conflict (id) do update set public = false, file_size_limit = 50000000;
+drop policy if exists "créations : lecture par les membres" on storage.objects;
+create policy "créations : lecture par les membres" on storage.objects for select to authenticated
+  using (bucket_id = 'creations' and (name = 'index.json' or name like 'editions/%') and (select public.suis_membre()));

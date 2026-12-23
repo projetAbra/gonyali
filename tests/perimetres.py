@@ -61,19 +61,11 @@ def main():
             eq.surveiller(page, erreurs, nom)
 
         # 1. Serhat crée l'espace avec les prospects de Cherbourg et de Caen.
-        a.goto(url)
+        eq.creer_espace(a, url, "CAEN")
+        dlg = a.locator("#dialogue")
         a.locator("#f-import").set_input_files([str(base.FICHIER_CHERBOURG), str(base.FICHIER_CAEN)])
         expect(a.locator("#compteur")).to_contain_text("68 prospects", timeout=15000)
         a.wait_for_function("() => { const i = document.querySelector('#v-prospects .indic'); return i && !/pas encore sur la carte/.test(i.textContent); }", timeout=30000)
-        a.locator("#b-equipe").click()
-        dlg = a.locator("#dialogue")
-        dlg.get_by_role("group", name="Comment entrer dans l'espace").get_by_role("button", name=re.compile(r"Créer l.espace")).click()
-        dlg.get_by_label(re.compile(r"Nom de l.espace")).fill("CAEN")
-        dlg.get_by_label("Votre prénom").fill("Serhat")
-        dlg.get_by_label("E-mail").fill("serhat@exemple.fr")
-        dlg.get_by_label("Mot de passe").fill("motdepasse-1")
-        dlg.locator(".actions .btn-plein").click()
-        dlg.get_by_role("button", name=re.compile(r"Les ajouter à l.espace")).click()
         eq.envoye(a)
         esp = next(iter(faux.espaces))
         uid_s = faux.users["serhat@exemple.fr"]["id"]

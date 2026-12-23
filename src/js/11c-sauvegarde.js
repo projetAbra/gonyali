@@ -104,8 +104,6 @@ async function importerExtraction() {
   if (!x) return;
   extractionDisponible = null;
   await stock.ecrire("extraction-reprise", x.le);
-  const b = $("#b-reprise");
-  if (b) b.hidden = true;
   let f;
   try { f = new File([x.octets], x.nom || "Extraction.xlsx", { type: TYPE_XLSX }); } catch (e) { f = new Blob([x.octets], { type: TYPE_XLSX }); f.name = x.nom || "Extraction.xlsx"; }
   importer([f]);
@@ -115,9 +113,6 @@ async function repriseRadar() {
   if (!x || !x.octets || !x.le || Date.now() - Date.parse(x.le) > 4 * 86400000) return;
   if ((await stock.lire("extraction-reprise")) === x.le) return;
   extractionDisponible = x;
-  const titre = "Reprendre la dernière extraction (" + pluriel(x.lignes || 0, "entreprise") + (x.titre ? ", " + x.titre : "") + ")";
-  const b = $("#b-reprise");
-  if (b) { b.textContent = fr(titre); b.hidden = false; b.onclick = importerExtraction; }
   if ((await stock.lire("extraction-vue")) !== x.le && appPrete && !$("#app").hidden) {
     await stock.ecrire("extraction-vue", x.le);
     toast("Une extraction de " + pluriel(x.lignes || 0, "entreprise") + (x.titre ? " (" + x.titre + ")" : "") + " a été faite sur cet appareil " + ilYa(Date.parse(x.le)) + ".", null, { texte: "L'importer", fn: importerExtraction });

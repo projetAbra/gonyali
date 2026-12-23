@@ -29,11 +29,11 @@ def main():
     with sync_playwright() as p:
         nav = p.chromium.launch()
         ctx = nav.new_context(viewport={"width": 1440, "height": 900}, locale="fr-FR", timezone_id="Europe/Paris", accept_downloads=True, service_workers="block")
-        ctx.route("**/*", cc.routeur(site, False))
+        cc.brancher(ctx, site)
         page = ctx.new_page()
         page.on("pageerror", lambda e: erreurs.append(str(e)))
         page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and erreurs.append(m.text))
-        page.goto(url)
+        cc.eq.creer_espace(page, url)
         page.locator("#f-import").set_input_files([str(base.FICHIER_CHERBOURG), str(base.FICHIER_CAEN)])
         compteur = page.locator("#compteur")
         expect(compteur).to_contain_text("68 prospects", timeout=15000)

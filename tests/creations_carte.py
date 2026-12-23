@@ -16,6 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import creations_chaine as ch  # noqa: E402
 import parcours as base  # noqa: E402
+import equipe as eq  # noqa: E402
 
 DOSSIER = "/tmp/creations-carte"
 ORANGE, VIOLET, BLEU = (255, 149, 0), (175, 82, 222), (0, 113, 227)
@@ -53,18 +54,13 @@ def donnees():
     return pathlib.Path(DOSSIER) / "e2" / "site"
 
 
-def routeur(site, absent):
-    def r(route):
-        url = route.request.url
-        m = re.search(r"/donnees/creations/(.+)$", url)
-        if m:
-            f = site / m.group(1).split("?")[0]
-            if absent or not f.exists():
-                return route.fulfill(status=404, body="")
-            typ = "application/json" if f.suffix == ".json" else "application/gzip"
-            return route.fulfill(status=200, body=f.read_bytes(), headers={"Content-Type": typ})
-        return base.router(route)
-    return r
+def brancher(ctx, site):
+    """Le faux serveur, avec les créations dans son coffre (ou un coffre vide)."""
+    faux = eq.FauxSupabase()
+    faux.coffre = site
+    ctx.route("**/*", base.router)
+    eq.brancher(ctx, faux)
+    return faux
 
 
 def pixels(page):
@@ -106,8 +102,8 @@ def essai(page, url, mobile, site):
     erreurs = []
     page.on("pageerror", lambda e: erreurs.append(str(e)))
     page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and erreurs.append(m.text))
-    page.goto(url)
-    page.get_by_role("button", name="Explorer les créations récentes").click()
+    eq.creer_espace(page, url)
+    page.locator("#b-creations").click()
     sv = page.locator("#sous-vue")
     expect(sv.get_by_role("heading", name="Créations récentes")).to_be_visible()
     expect(sv).to_contain_text(re.compile(r"\d[\d\s\u202f]* entreprises en France avec ces réglages"), timeout=10000)
@@ -227,8 +223,8 @@ def essai(page, url, mobile, site):
 
 
 def essai_absent(page, url):
-    page.goto(url)
-    page.get_by_role("button", name="Explorer les créations récentes").click()
+    eq.creer_espace(page, url)
+    page.locator("#b-creations").click()
     expect(page.locator("#sous-vue")).to_contain_text("pas encore publiées")
 
 
@@ -241,12 +237,12 @@ def main():
         for nom, options, mobile in [("ordinateur", {"viewport": {"width": 1440, "height": 900}}, False), ("téléphone", dict(p.devices["iPhone 13"]), True)]:
             options.pop("default_browser_type", None)
             ctx = nav.new_context(locale="fr-FR", timezone_id="Europe/Paris", service_workers="block", **options)
-            ctx.route("**/*", routeur(site, False))
+            brancher(ctx, site)
             essai(ctx.new_page(), url, mobile, site)
             ctx.close()
             print("Créations récentes sur " + nom + " : OK.")
         ctx = nav.new_context(locale="fr-FR", service_workers="block", viewport={"width": 1200, "height": 800})
-        ctx.route("**/*", routeur(site, True))
+        brancher(ctx, None)
         essai_absent(ctx.new_page(), url)
         ctx.close()
         nav.close()

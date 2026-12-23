@@ -10,12 +10,14 @@
 D'où vient le numéro (colonne « origine ») :
   r liste RGE   b Agence Bio   f FINESS   d annuaire des diagnostiqueurs   s OpenStreetMap, par SIRET
   w site de l'entreprise, son SIREN y figure   o OpenStreetMap, nom et lieu   v Overture, nom et lieu
-  a même adresse et même métier, sans certitude sur le nom : à vérifier au premier appel
+  a ligne fixe d'un lieu à la même adresse, du même métier, sous un autre nom : souvent l'exploitant précédent. Un indice, pas un
+    numéro trouvé : il n'entre dans aucun compte et la carte le montre à part.
 
 Une entreprise qui demande à ne plus figurer : son SIREN dans retraits.txt, une ligne par entreprise.
 """
 import argparse
 import asyncio
+import bisect
 import csv
 import datetime as dt
 import glob
@@ -68,7 +70,8 @@ MOTS_METIER = set("""BOULANGERIE PATISSERIE RESTAURANT CAFE BAR BRASSERIE PIZZER
     BOUCHERIE CHARCUTERIE EPICERIE FLEURS FLEURISTE OPTIQUE OPTICIEN DENTAIRE MEDICAL SANTE FRANCE NORMANDIE SNACK KEBAB BURGER SUSHI TACOS FOOD
     TRAITEUR COMPTOIR JARDIN JARDINS PAYSAGE PAYSAGES CENTRE BIEN ETRE CAVE VINS CREPERIE BISTROT AUBERGE LOCATION ECOLE STUDIO DESIGN HABITAT
     CONSTRUCTION TRAVAUX TOITURE COUVERTURE MACONNERIE HOLDING INVEST FORMATION SPORT FITNESS COACHING PARIS LYON MARSEILLE GRAND GRANDE PETIT PETITE
-    NOUVEAU NOUVELLE SAINT SAINTE VILLE GARE PLACE HOUSE SHOP STORE BARBER BARBERSHOP NAILS BEAUTY AUTOMOTIVE ENERGIE ENERGIES PRO EXPRESS PLUS""".split())
+    NOUVEAU NOUVELLE SAINT SAINTE VILLE GARE PLACE HOUSE SHOP STORE BARBER BARBERSHOP NAILS BEAUTY AUTOMOTIVE ENERGIE ENERGIES PRO EXPRESS PLUS
+    SYNDICAT MAIRIE COMMUNE REGION REGIONAL MEDICALE COIFF CHALET ASSOCIATION FEDERATION DOMAINE GITE CONCEPT GESTION PATRIMOINE DISTRIBUTION""".split())
 
 
 def dire(*t):
@@ -372,10 +375,11 @@ def preparer(lignes):
         ei = x["nature"][:1] == "1"
         e.i, e.cp, e.lat, e.lon, e.vague = i, x["cp"], x["lat"], x["lon"], bool(x["commune_seule"])
         e.noms, e.personne = [], None
+        ville = set(simple(x.get("commune")).split(" "))   # le nom de la ville ne distingue personne
         for n in {x["enseigne"], "" if ei else x["nom"]}:
             m = mots_nom(n)
             if m:
-                e.noms.append((" ".join(m), mots_forts(m)))
+                e.noms.append(("".join(m), mots_forts(m) - ville))
         if ei:   # le nom d'un entrepreneur individuel est le sien : il faut son prénom et son nom
             m = frozenset(w for w in simple(x["nom"]).split(" ") if len(w) >= 2)
             if len(m) >= 2 and sum(1 for w in m if len(w) >= 3) >= 2:
@@ -465,7 +469,7 @@ def rapprocher(lignes, dossier):
                 m = mots_nom(l["nom"])
                 if not m:
                     continue
-                cle, mots, forts = " ".join(m), frozenset(simple(l["nom"]).split(" ")), mots_forts(m + mots_nom(l["marque"]))
+                cle, mots, forts = "".join(m), frozenset(simple(l["nom"]).split(" ")), mots_forts(m + mots_nom(l["marque"]))
                 cles = set(forts)
                 cles.add("=" + cle)
                 cles.update("+" + w for w in mots if len(w) >= 3)
@@ -497,7 +501,7 @@ def rapprocher(lignes, dossier):
                 # Un nom rare porté par une seule jeune entreprise, à moins de 30 km : le siège est souvent au domicile.
                 if cle in par_cle and l["lat"] is not None:
                     loin.setdefault(cle, []).append((l["lat"], l["lon"], dict(l)))
-                if l["metier"] and rue and l["tel"] and rue in par_rue:
+                if l["metier"] and rue and l["tel"][:2] in ("01", "02", "03", "04", "05", "09") and rue in par_rue:
                     adresses.setdefault((rue, l["metier"]), {})[l["tel"]] = l
     dire("Lieux lus :", n, "en", round(time.time() - t0), "s")
     for cle, ls in loin.items():
@@ -593,13 +597,25 @@ def slugs(nom):
     return r
 
 
+def commencent(tries, debut):
+    """Les domaines dont le nom commence ainsi : « dupontel-menuiserie » pour « dupontel »."""
+    k = bisect.bisect_left(tries, debut)
+    r = []
+    while k < len(tries) and tries[k].startswith(debut) and len(r) < 4:
+        r.append(tries[k])
+        k += 1
+    return r if len(r) <= 3 else []
+
+
 def candidats_sites(lignes, coord, dossier):
-    """Qui lire : d'abord les sites déjà connus sans numéro, puis les noms de domaine en .fr qui portent le nom de l'entreprise."""
+    """Qui lire : d'abord les sites déjà connus sans numéro, puis les noms de domaine en .fr qui portent le nom de l'entreprise
+    ou commencent par lui, et enfin son nom en .com."""
     f = os.path.join(dossier, "domaines-fr.txt.gz")
     connus = set()
     if os.path.exists(f):
         with gzip.open(f, "rt", encoding="utf-8") as g:
             connus = {l.strip() for l in g}
+    tries = sorted(connus)
     listes, porteurs = {}, Counter()
     for i, x in enumerate(lignes):
         c = coord.get(i) or {}
@@ -610,20 +626,27 @@ def candidats_sites(lignes, coord, dossier):
             listes.setdefault(siren, (i, []))[1].insert(0, (c["site"], True))
         if x["ecarte"]:
             continue
+        exacts, proches, coms = [], [], []
         for n in (x["enseigne"], x["nom"]):
             for s in slugs(n) if n else []:
-                d = s + ".fr"
-                l = listes.get(siren)
-                if d in connus and not (l and any(y[0] == d for y in l[1])):
-                    listes.setdefault(siren, (i, []))[1].append((d, False))
-                    porteurs[d] += 1
+                if s + ".fr" in connus:
+                    exacts.append(s + ".fr")
+                if len(s) >= 9:
+                    proches += commencent(tries, s)
+                if len(s) >= 7 and mots_forts(mots_nom(n)):
+                    coms.append(s + ".com")
+        for d in dict.fromkeys(exacts + proches + coms[:2]):
+            l = listes.setdefault(siren, (i, []))[1]
+            if all(y[0] != d for y in l):
+                l.append((d, False))
+                porteurs[d] += 1
     # Un domaine que plus de cinq jeunes sociétés pourraient porter ne départage rien.
     sortie = []
     for siren, (i, l) in listes.items():
-        l = [y for y in l if y[1] or porteurs[y[0]] <= 5][:3]
+        l = [y for y in l if y[1] or porteurs[y[0]] <= 5][:4]
         if l:
             sortie.append((siren, l))
-    sortie.sort(key=lambda y: not y[1][0][1])
+    sortie.sort(key=lambda y: 0 if y[1][0][1] else 1 if y[1][0][0].endswith(".fr") else 2)
     return sortie
 
 
@@ -686,19 +709,20 @@ async def visiter(session, siren, domaines):
     return None
 
 
-def lire_sites(candidats, memoire, budget_s, aujourdhui, simultanes=120):
-    """Lit les sites dans le temps donné. « memoire » garde ce qu'on sait déjà d'un passage à l'autre ; un échec se retente après deux mois."""
+def lire_lot(a_faire, fin, aujourdhui, simultanes):
+    """Une part des sites, dans son propre processus."""
     import aiohttp
-    perime = (dt.date.fromisoformat(aujourdhui) - dt.timedelta(days=60)).isoformat()
-    a_faire = [(s, l) for s, l in candidats if s not in memoire or (memoire[s].get("v", "") < perime)]
-    dire("Sites à lire :", len(a_faire), "; déjà en mémoire :", len(candidats) - len(a_faire))
-    fin, faits, bons = time.time() + budget_s, [0], [0]
+    memoire = {}
 
     async def tout():
         file = iter(a_faire)
-        delai = aiohttp.ClientTimeout(total=12, connect=6)
-        async with aiohttp.ClientSession(timeout=delai, headers={"User-Agent": AGENT, "Accept-Language": "fr"}, max_field_size=32000,
-                                         connector=aiohttp.TCPConnector(limit=simultanes, limit_per_host=4, ttl_dns_cache=300)) as session:
+        try:
+            resolveur = aiohttp.AsyncResolver(timeout=3, tries=2)
+        except Exception:  # noqa: BLE001
+            resolveur = None
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12, connect=6), headers={"User-Agent": AGENT, "Accept-Language": "fr"},
+                                         max_field_size=32000, connector=aiohttp.TCPConnector(limit=simultanes, limit_per_host=4, ttl_dns_cache=300,
+                                                                                              resolver=resolveur)) as session:
             async def ouvrier():
                 for siren, l in file:
                     if time.time() > fin:
@@ -708,13 +732,30 @@ def lire_sites(candidats, memoire, budget_s, aujourdhui, simultanes=120):
                     except Exception:  # noqa: BLE001
                         r = None
                     memoire[siren] = dict(r or {}, v=aujourdhui)
-                    faits[0] += 1
-                    bons[0] += 1 if r and r["t"] else 0
-                    if faits[0] % 10000 == 0:
-                        dire("  ", faits[0], "lus,", bons[0], "numéros")
+                    if len(memoire) % 10000 == 0:
+                        dire("  ", len(memoire), "lus,", sum(1 for x in memoire.values() if x.get("t")), "numéros")
             await asyncio.gather(*[ouvrier() for _ in range(simultanes)])
     asyncio.run(tout())
-    dire("Sites lus :", faits[0], "sur", len(a_faire), "; numéros trouvés :", bons[0])
+    return memoire
+
+
+def lire_sites(candidats, memoire, budget_s, aujourdhui, simultanes=120):
+    """Lit les sites dans le temps donné. « memoire » garde ce qu'on sait déjà d'un passage à l'autre ; un échec se retente après deux mois."""
+    import multiprocessing
+    perime = (dt.date.fromisoformat(aujourdhui) - dt.timedelta(days=60)).isoformat()
+    a_faire = [(s, l) for s, l in candidats if s not in memoire or memoire[s].get("v", "") < perime]
+    dire("Sites à lire :", len(a_faire), "; déjà en mémoire :", len(candidats) - len(a_faire))
+    if not a_faire:
+        return
+    n, fin = max(1, os.cpu_count() or 1), time.time() + budget_s
+    # « spawn » : chaque processus part à vide, sans la copie des entreprises.
+    with multiprocessing.get_context("spawn").Pool(n) as bassin:
+        lots = bassin.starmap(lire_lot, [(a_faire[k::n], fin, aujourdhui, simultanes) for k in range(n)])
+    for m in lots:
+        for s, v in m.items():
+            # Un site qui ne répond pas aujourd'hui n'efface pas ce qu'on y avait lu.
+            memoire[s] = v if v.get("d") or not (memoire.get(s) or {}).get("d") else dict(memoire[s], v=aujourdhui)
+    dire("Sites lus :", sum(len(m) for m in lots), "sur", len(a_faire), "; numéros trouvés :", sum(1 for m in lots for v in m.values() if v.get("t")))
 
 
 # ---------------------------------------------------------------- pour construire.py
@@ -764,7 +805,7 @@ def completer(lignes, dossier, precedent, etat_prec, aujourdhui, budget_sites=30
     for x in lignes:
         if x["siret"][:9] in retraits:
             x["tel"] = x["mail"] = x["site"] = x["origine"] = ""
-    dire("Avec un téléphone :", sum(1 for x in lignes if x["tel"]), "; un mail :", sum(1 for x in lignes if x["mail"]), "; un site :",
+    dire("Avec un téléphone :", sum(1 for x in lignes if x["tel"] and x["origine"] != "a"), "; un mail :", sum(1 for x in lignes if x["mail"]), "; un site :",
          sum(1 for x in lignes if x["site"]), "; origines :", dict(Counter(x["origine"] for x in lignes if x["tel"])))
     return memoire
 

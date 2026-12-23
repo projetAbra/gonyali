@@ -688,7 +688,7 @@ def publier(lignes, sortie, meta, naf08):
             ciblable_signal = bool(x.get("signaux")) and not x["ecarte"] and "d" not in x["drapeaux"]
             if ciblable_signal:
                 st[5] += 1
-            ciblable_tel = bool(x.get("tel")) and not x["ecarte"] and "d" not in x["drapeaux"]
+            ciblable_tel = bool(x.get("tel")) and x["origine"] != "a" and not x["ecarte"] and "d" not in x["drapeaux"]
             if ciblable_tel:
                 st[6] += 1
             sl += x["lat"]
@@ -727,7 +727,7 @@ def publier(lignes, sortie, meta, naf08):
             signales[code] = signales.get(code, 0) + 1
     origines = {}
     for x in lignes:
-        if x.get("tel"):
+        if x.get("tel") and x["origine"] != "a":
             origines[x["origine"]] = origines.get(x["origine"], 0) + 1
     index = dict(meta, format=FORMAT, tels=origines, mails=sum(1 for x in lignes if x.get("mail")),
                  telsCiblables=sum(t[-1] for t in index_tuiles), total=total["n"], nouvelles=total["nv"], signaux=signales, colonnes=COLONNES,
@@ -758,7 +758,7 @@ def principal():
     a.add_argument("--aujourdhui")
     a.add_argument("--hors-reseau", action="store_true")
     a.add_argument("--coordonnees", default="", help="dossier des sources de coordonnées (coordonnees.py)")
-    a.add_argument("--budget-sites", type=int, default=3000, help="secondes au plus pour lire les sites des entreprises")
+    a.add_argument("--budget-sites", type=int, default=3600, help="secondes au plus pour lire les sites des entreprises")
     a.add_argument("--budget-geocodage", type=int, default=1500, help="secondes au plus pour géocoder les adresses")
     o = a.parse_args()
     edition = o.aujourdhui or dt.date.today().isoformat()

@@ -58,9 +58,33 @@ jobs:
             echo "donnees=non" >> "$GITHUB_OUTPUT"; echo "mode=" >> "$GITHUB_OUTPUT"
           fi
 
-  donnees:
+  # Les téléphones, mails et sites : sources gratuites réunies à part. Si elles manquent, l'édition garde les coordonnées précédentes.
+  coordonnees:
     needs: decider
     if: needs.decider.outputs.donnees == 'oui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Outils
+        run: |
+          pip install duckdb==2.0.1 requests==2.32.5 osmium==4.4.0 pyarrow
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: Réunir les sources
+        run: python outils/creations/coordonnees.py --sortie "$RUNNER_TEMP/lieux" --travail "$RUNNER_TEMP/travail"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: lieux
+          path: ${{ runner.temp }}/lieux
+          retention-days: 1
+
+  donnees:
+    needs: [decider, coordonnees]
+    if: always() && needs.decider.outputs.donnees == 'oui'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -69,7 +93,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Outils
-        run: pip install duckdb==2.0.1 pyproj==3.8.0 requests==2.32.5 numpy==2.5.3
+        run: pip install duckdb==2.0.1 pyproj==3.8.0 requests==2.32.5 numpy==2.5.3 pyarrow aiohttp
       - name: Édition précédente
         run: |
           mkdir -p "$RUNNER_TEMP/precedent"
@@ -77,12 +101,17 @@ jobs:
             git fetch --depth 1 origin donnees
             git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/precedent"
           fi
+      - uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: lieux
+          path: ${{ runner.temp }}/lieux
       - name: Construire l'édition
         env:
           INSEE_CLE: ${{ secrets.INSEE_CLE }}
         run: |
           python outils/creations/construire.py --precedent "$RUNNER_TEMP/precedent" --sortie "$RUNNER_TEMP/sortie" \
-            --mode "${{ needs.decider.outputs.mode }}" --travail "$RUNNER_TEMP/sirene"
+            --mode "${{ needs.decider.outputs.mode }}" --travail "$RUNNER_TEMP/sirene" --coordonnees "$RUNNER_TEMP/lieux"
       - name: Remplacer la branche donnees
         env:
           DEPOT: ${{ github.repository }}

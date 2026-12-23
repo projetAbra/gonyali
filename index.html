@@ -789,6 +789,8 @@ button.ligne:hover, a.ligne:hover { background: var(--remplissage-2); text-decor
 .saisie:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bleu) 45%, transparent); }
 textarea.saisie { min-height: 84px; resize: vertical; line-height: 1.4; }
 .select-poste { width: auto; max-width: 100%; min-height: 32px; padding: 3px 32px 3px 10px; font-size: 14px; justify-self: start; }
+.tel-legende { display: inline-flex; flex: none; color: var(--vert, #34c759); }
+.tel-legende svg { width: 15px; height: 15px; }
 .anneau-legende { display: inline-block; flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--bleu); box-shadow: 0 0 0 1.5px var(--plein); }
 .perimetre { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--texte-2); }
 .perimetre .icone { flex: none; }
@@ -6152,6 +6154,10 @@ const SIGNAUX_CREA = {
   t: { titre: "A déménagé", signe: "déménagement récent", un: "déménagement", plusieurs: "déménagements" },
   o: { titre: "Nouvel établissement", signe: "nouvel établissement", un: "nouvel établissement", plusieurs: "nouveaux établissements" },
   s: { titre: "Premiers salariés", signe: "premiers salariés", un: "première embauche", plusieurs: "premières embauches" } };
+// D'où vient un numéro (outils/creations/coordonnees.py).
+const ORIGINES_TEL = { r: "liste RGE de l'ADEME", b: "Agence Bio", f: "FINESS", d: "annuaire des diagnostiqueurs", s: "OpenStreetMap (SIRET)",
+  w: "site de l'entreprise", o: "OpenStreetMap (nom et lieu)", v: "Overture Maps (nom et lieu)" };
+function telLisible(t) { return /^0\d{9}$/.test(t || "") ? t.replace(/(\d{2})(?=\d)/g, "$1 ") : t || ""; }
 function lireSignauxCrea(t) {
   if (!t) return [];
   return t.split(",").map((m) => { const [code, d] = m.split(":"); return SIGNAUX_CREA[code] ? { code, date: isoCompact(d) } : null; }).filter(Boolean);
@@ -6159,7 +6165,7 @@ function lireSignauxCrea(t) {
 
 const creations = {
   index: null, naf: {}, feuilles: [], tuiles: new Map(), enCours: new Map(), etat: "", actif: false,
-  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false, dep: "", age: 0 },
+  filtres: { nouvelles: false, section: "", ecartees: false, domiciliees: false, salaries: false, signaux: false, tels: false, dep: "", age: 0 },
   couche: null, mode: "", bulles: [], dessines: [], choisi: null, chargement: 0, prete: false,
 
   // Le bouton de la carte et les réglages gardés sur l'appareil.
@@ -6212,11 +6218,11 @@ const creations = {
       this.feuilles = ix.tuiles.map((t) => {
         const z = t[k(ct, "z")], x = t[k(ct, "x")], y = t[k(ct, "y")], n = Math.pow(2, z);
         return { cle: z + "-" + x + "-" + y, z, n: t[k(ct, "n")], hc: t[k(ct, "ecartees")], dm: t[k(ct, "domiciliees")], nv: t[k(ct, "nouvellesCiblables")],
-          nva: t[k(ct, "nouvelles")], lat: t[k(ct, "lat")], lon: t[k(ct, "lon")], sg: k(ct, "signaux") >= 0 ? t[k(ct, "signaux")] || 0 : 0,
+          nva: t[k(ct, "nouvelles")], lat: t[k(ct, "lat")], lon: t[k(ct, "lon")], sg: k(ct, "signaux") >= 0 ? t[k(ct, "signaux")] || 0 : 0, tl: k(ct, "tels") >= 0 ? t[k(ct, "tels")] || 0 : 0,
           ouest: x / n * 360 - 180, est: (x + 1) / n * 360 - 180, nord: latTuile(y, n), sud: latTuile(y + 1, n) };
       });
       this.deps = ix.deps.map((d) => ({ code: d[k(cd, "code")], n: d[k(cd, "n")], hc: d[k(cd, "ecartees")], dm: d[k(cd, "domiciliees")],
-        nv: d[k(cd, "nouvellesCiblables")], nva: d[k(cd, "nouvelles")], lat: d[k(cd, "lat")], lon: d[k(cd, "lon")], sg: k(cd, "signaux") >= 0 ? d[k(cd, "signaux")] || 0 : 0,
+        nv: d[k(cd, "nouvellesCiblables")], nva: d[k(cd, "nouvelles")], lat: d[k(cd, "lat")], lon: d[k(cd, "lon")], sg: k(cd, "signaux") >= 0 ? d[k(cd, "signaux")] || 0 : 0, tl: k(cd, "tels") >= 0 ? d[k(cd, "tels")] || 0 : 0,
         boite: [[d[k(cd, "sud")], d[k(cd, "ouest")]], [d[k(cd, "nord")], d[k(cd, "est")]]] }));
       this.etat = "pret";
       this.badge();
@@ -6238,9 +6244,8 @@ const creations = {
   // Ce que la vue montre : des départements, des bulles ou des points.
   combien(s) {
     const f = this.filtres;
-    if (f.signaux) return s.sg || 0;
-    if (f.nouvelles) return f.ecartees && f.domiciliees ? s.nva : s.nv;
-    return s.n - (f.ecartees ? 0 : s.hc) - (f.domiciliees ? 0 : s.dm);
+    const n = f.signaux ? s.sg || 0 : f.nouvelles ? (f.ecartees && f.domiciliees ? s.nva : s.nv) : s.n - (f.ecartees ? 0 : s.hc) - (f.domiciliees ? 0 : s.dm);
+    return f.tels ? Math.min(n, s.tl) : n;
   },
   // Ce que la vue montrerait avec les réglages : de quoi choisir entre points et bulles.
   estimer(b) { return this.index ? this.feuillesDans(b).reduce((s, t) => s + this.combien(t), 0) : 0; },
@@ -6256,6 +6261,7 @@ const creations = {
     if (f.nouvelles && !x.nouvelle) return false;
     if (f.signaux && !x.sg.length) return false;
     if (f.salaries && !x.emp) return false;
+    if (f.tels && !x.tel) return false;
     if (f.section && sectionDe(x.naf) !== f.section) return false;
     if (f.dep && depCreation(x) !== f.dep) return false;
     if (f.age && (!x.creation || moisDepuis(x.creation) >= f.age)) return false;
@@ -6316,7 +6322,7 @@ const creations = {
       points.push({ siret: v[c.siret], nom: v[c.nom], enseigne: v[c.enseigne], naf: v[c.naf], creation: isoCompact(v[c.creation]),
         lat: +v[c.lat], lon: +v[c.lon], adresse: v[c.adresse], cp: v[c.cp], commune: v[c.commune], insee: v[c.insee], nature: v[c.nature],
         tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"),
-        sg: c.signaux === undefined ? [] : lireSignauxCrea(v[c.signaux]) });
+        sg: c.signaux === undefined ? [] : lireSignauxCrea(v[c.signaux]), tel: v[c.origine] === "a" ? "" : v[c.tel] || "", ligne: v[c.origine] === "a" ? v[c.tel] : "", mail: v[c.mail] || "", site: v[c.site] || "", origine: v[c.origine] === "a" ? "" : v[c.origine] || "" });
     }
     this.ranger(cle, points);
   },
@@ -6433,7 +6439,8 @@ function lireTuileTravail() {
         const sg = c.signaux === undefined || !v[c.signaux] ? [] : v[c.signaux].split(",").map((m) => { const x = m.split(":"); return codes[x[0]] ? { code: x[0], date: iso(x[1]) } : null; }).filter(Boolean);
         points.push({ siret: v[c.siret], nom: v[c.nom], enseigne: v[c.enseigne], naf: v[c.naf], creation: iso(v[c.creation]),
           lat: +v[c.lat], lon: +v[c.lon], adresse: v[c.adresse], cp: v[c.cp], commune: v[c.commune], insee: v[c.insee], nature: v[c.nature],
-          tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"), sg });
+          tranche: v[c.tranche], d, ec: v[c.ecarte] || "", apparition: ap, nouvelle: ap > depuis, dom: d.includes("d"), emp: d.includes("e"), sg,
+          tel: v[c.origine] === "a" ? "" : v[c.tel] || "", ligne: v[c.origine] === "a" ? v[c.tel] : "", mail: v[c.mail] || "", site: v[c.site] || "", origine: v[c.origine] === "a" ? "" : v[c.origine] || "" });
       }
       self.postMessage({ id, points });
     } catch (er) { self.postMessage({ id, erreur: String(er && er.message || er) }); }
@@ -6631,13 +6638,15 @@ function signesCreation(x) {
   if (x.enseigne) s.push("enseigne");
   if (x.emp) s.push("salariés");
   if (x.d.includes("l")) s.push("local ouvert récemment");
+  if (x.ligne) s.push("ligne du local à vérifier : " + telLisible(x.ligne));
   x.sg.forEach((g) => s.push(SIGNAUX_CREA[g.code].signe + " (" + dateTexte(g.date) + ")"));
   return s.join(", ");
 }
 function prospectDeCreation(x) {
   const ei = (x.nature || "").charAt(0) === "1";
   return {
-    nom: x.nom, enseigne: x.enseigne, siren: x.siret.slice(0, 9), siret: x.siret, tel: "", mail: "", site: "", source: "",
+    nom: x.nom, enseigne: x.enseigne, siren: x.siret.slice(0, 9), siret: x.siret, tel: telLisible(x.tel), mail: x.mail || "", site: x.site ? "https://" + x.site : "",
+    source: x.origine ? majuscule(ORIGINES_TEL[x.origine] || "") : "",
     creation: x.creation, activite: libelleNaf(x.naf), naf: x.naf, effectif: effectifCreation(x),
     dirigeant: ei ? x.nom.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase()) : "", qualite: ei ? "Entrepreneur individuel" : "",
     adresse: x.adresse, cp: x.cp, ville: x.commune, insee: x.insee, lat: x.lat, lon: x.lon, geo: x.d.includes("c") ? "commune" : "fichier",
@@ -6656,6 +6665,42 @@ async function ajouterCreations(liste) {
   if (liste.some((x) => x.d.includes("c"))) placerManquants();
   if (partageActif()) partageEnvoyer();
   return r;
+}
+
+/* Les prospects sans numéro que les créations récentes connaissent : on lit les tuiles où ils se trouvent, et on ne remplit que
+   ce qui manque. Un numéro signalé faux ne revient pas. */
+const prospectsSansNumero = () => etat.prospects.filter((p) => !p.tel && !p.telFaux && /^\d{14}$/.test(p.siret || "") && p.creation && moisDepuis(p.creation) < 25);
+async function completerNumeros() {
+  const manquants = prospectsSansNumero().filter((p) => p.lat !== null && p.lon !== null);
+  const cles = new Set();
+  manquants.forEach((p) => {
+    // Une petite marge : la position d'un export et celle de la tuile peuvent différer d'un cheveu.
+    const m = .004;
+    creations.feuilles.forEach((t) => { if (p.lat >= t.sud - m && p.lat <= t.nord + m && p.lon >= t.ouest - m && p.lon <= t.est + m) cles.add(t.cle); });
+  });
+  const liste = Array.from(cles), parSiret = new Map(manquants.map((p) => [p.siret, p]));
+  let tels = 0, autres = 0;
+  aura.debut();
+  try {
+    for (let i = 0; i < liste.length; i += 24) {   // par paquets : la mémoire des tuiles est comptée
+      const lot = liste.slice(i, i + 24);
+      await creations.charger(lot, true);
+      creations.pointsDe(lot).forEach((x) => {
+        const p = parSiret.get(x.siret);
+        if (!p || !(x.tel || x.mail || x.site)) return;
+        parSiret.delete(x.siret);
+        const y = prospectDeCreation(x), champs = [];
+        ["tel", "mail", "site"].forEach((k) => { if (y[k] && !p[k] && !(k === "mail" && p.mailManuel)) { p[k] = y[k]; champs.push(k); } });
+        if (!champs.length) return;
+        if (champs.includes("tel")) tels++; else autres++;
+        if (!p.mailManuel) { p.source = y.source; champs.push("source"); }
+        enrichir(p);
+        partageNoter("prospect", p.id, champs);
+      });
+    }
+  } finally { aura.fin(); }
+  if (tels || autres) { await enregistrerTout(); recalculer("import"); if (partageActif()) partageEnvoyer(); }
+  return { tels, autres };
 }
 
 function ouvrirCreations() { ouvrirSousVue(construireCreations, "creations"); }
@@ -6679,11 +6724,24 @@ function construireCreations(el) {
       ligneCase("Seulement les nouvelles", f.nouvelles, (e) => { f.nouvelles = e.target.checked; changer(); }, fmt.format(ix.nouvelles), h("span", { class: "etincelle-legende", "aria-hidden": "true" }, icone("etincelle"))),
       ligneCase("Avec un signal récent", f.signaux, (e) => { f.signaux = e.target.checked; changer(); },
         ix.signaux ? fmt.format(Object.values(ix.signaux).reduce((a, b) => a + b, 0)) : null, h("span", { class: "anneau-legende", "aria-hidden": "true" })),
+      ix.tels ? ligneCase("Avec un téléphone", f.tels, (e) => { f.tels = e.target.checked; changer(); }, fmt.format(Object.values(ix.tels).reduce((a, b) => a + b, 0)), h("span", { class: "tel-legende", "aria-hidden": "true" }, icone("telephone"))) : null,
       ligneCase("Avec des salariés", f.salaries, (e) => { f.salaries = e.target.checked; changer(); }),
       ligneCase("Profils écartés d'habitude", f.ecartees, (e) => { f.ecartees = e.target.checked; changer(); }, "SCI, holdings…"),
       ligneCase("Adresses de domiciliation", f.domiciliees, (e) => { f.domiciliees = e.target.checked; changer(); })),
     h("p", { class: "aide" }, "Les nouvelles, marquées d'une étincelle, sont celles arrivées depuis le " + dateTexte(ix.depuis) + ". Un anneau bleu signale ce que les mises à jour ont révélé depuis six mois : un déménagement, un établissement de plus, des premiers salariés." +
       (ix.signaux && Object.keys(ix.signaux).length ? " En ce moment : " + Object.entries(ix.signaux).filter(([k]) => SIGNAUX_CREA[k]).map(([k, n]) => fmt.format(n) + " " + (n > 1 ? SIGNAUX_CREA[k].plusieurs : SIGNAUX_CREA[k].un)).join(", ") + "." : ""))));
+  const sansNumero = ix.tels ? prospectsSansNumero().length : 0;
+  if (sansNumero) {
+    el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Vos prospects sans numéro"),
+      h("p", { class: "aide" }, pluriel(sansNumero, "jeune entreprise") + " de vos prospects " + (sansNumero > 1 ? "n'ont" : "n'a") + " pas de téléphone. Les numéros trouvés depuis peuvent les compléter, sans toucher à ce que vous avez saisi."),
+      h("div", { class: "actions" }, h("button", { class: "btn", type: "button", "data-k": "completer-numeros", onclick: async (e) => {
+        chargement(e.currentTarget, true);
+        try {
+          const r = await completerNumeros();
+          toast(r.tels || r.autres ? pluriel(r.tels, "numéro ajouté", "numéros ajoutés") + (r.autres ? ", " + pluriel(r.autres, "mail ou site en plus", "mails ou sites en plus") : "") + "." : "Aucun nouveau numéro pour vos prospects.");
+        } finally { dessinerSousVue(true); }
+      } }, icone("telephone"), "Compléter les numéros"))));
+  }
   const choixSection = h("select", { class: "saisie", "aria-label": "Secteur d'activité", "data-k": "secteur", onchange: (e) => { f.section = e.target.value; changer(); } },
     h("option", { value: "" }, "Tous les secteurs"), Object.keys(SECTIONS).map((k) => h("option", { value: k, selected: f.section === k ? "selected" : null }, SECTIONS[k])));
   el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Secteur d'activité"), choixSection));
@@ -6725,7 +6783,8 @@ function construireCreations(el) {
         h("span", null, h("strong", null, nomCreation(x)), h("span", { class: "sous" }, [libelleNaf(x.naf), x.commune].filter(Boolean).join(", "))),
         h("span", { class: "droite aide" }, ilYaTexte(x.creation)))))));
   }
-  el.appendChild(h("p", { class: "aide" }, "Source : " + (ix.source || "Insee, base Sirene") + ", stock du " + dateTexte(ix.stock) + ". Sans les entreprises qui ont refusé la prospection. Prochaine mise à jour vers le " + dateTexte(prochaineMiseAJour(ix.edition)) + "."));
+  el.appendChild(h("p", { class: "aide" }, "Source : " + (ix.source || "Insee, base Sirene") + ", stock du " + dateTexte(ix.stock) + ". Sans les entreprises qui ont refusé la prospection. Prochaine mise à jour vers le " + dateTexte(prochaineMiseAJour(ix.edition)) + "."
+    + (ix.tels ? " Téléphones, mails et sites : © les contributeurs d'OpenStreetMap (ODbL), Overture Maps (Meta, Microsoft, Foursquare et autres, CDLA Permissive 2.0 et Apache 2.0), ADEME, Agence Bio, FINESS, annuaire des diagnostiqueurs (Licence Ouverte), et les sites des entreprises." : "")));
 }
 function prochaineMiseAJour(iso) {
   const d = dateLocale(iso) || new Date();
@@ -6750,8 +6809,11 @@ function construireCreation(el, x) {
     ["Forme", formeCreation(x)],
     ["Effectif", effectifCreation(x) || "Non renseigné"],
     ["Établissement", x.d.includes("s") ? "Siège" + (x.d.includes("l") ? ", local ouvert récemment" : "") : "Établissement secondaire" + (x.d.includes("l") ? ", ouvert récemment" : "")],
+    x.mail ? ["Mail", h("a", { href: "mailto:" + x.mail }, x.mail)] : null,
+    x.site ? ["Site", h("a", { href: "https://" + x.site, target: "_blank", rel: "noopener" }, x.site)] : null,
+    x.origine ? ["Coordonnées", majuscule(ORIGINES_TEL[x.origine] || "")] : null,
     ["SIRET", x.siret.replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, "$1 $2 $3 $4")]
-  ];
+  ].filter(Boolean);
   x.sg.forEach((g) => lignes.push([SIGNAUX_CREA[g.code].titre, "repéré avec la mise à jour du " + dateTexte(g.date)]));
   if (x.dom) lignes.push(["À savoir", "Adresse partagée par de nombreuses jeunes entreprises : probablement une domiciliation"]);
   if (x.ec) lignes.push(["Profil", ECARTES_TEXTE[x.ec] + ", écarté d'habitude"]);
@@ -6764,6 +6826,8 @@ function construireCreation(el, x) {
     x.sg.length ? h("div", { class: "alerte bleue" }, h("span", { class: "anneau-legende", "aria-hidden": "true" }),
       h("p", null, x.sg.map((g) => SIGNAUX_CREA[g.code].titre).join(", ") + " : un bon moment pour appeler (nouvelle adresse, nouveau site ou nouvelle équipe à équiper).")) : null,
     h("dl", { class: "infos" }, lignes.map(([a, b]) => [h("dt", null, a), h("dd", null, b)])),
+    x.tel ? h("div", { class: "actions" }, h("a", { class: "btn btn-plein", href: "tel:" + x.tel }, icone("telephone"), telLisible(x.tel))) : null,
+    x.ligne ? h("p", { class: "aide" }, "Ligne du local, à vérifier : ", h("a", { href: "tel:" + x.ligne }, telLisible(x.ligne)), ". C'est celle d'un commerce du même métier à la même adresse sous un autre nom, souvent l'exploitant précédent.") : null,
     h("div", { class: "actions" }, deja
       ? h("button", { class: "btn btn-plein", type: "button", onclick: () => ouvrirFiche(deja) }, "Ouvrir sa fiche prospect")
       : h("button", { class: "btn btn-plein", type: "button", onclick: async (e) => {
@@ -6773,7 +6837,7 @@ function construireCreation(el, x) {
         toast(nomCreation(x) + " est dans vos prospects.");
         if (p) ouvrirFiche(p);
       } }, icone("plus"), "Ajouter à mes prospects")),
-    h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Trouver son numéro"),
+    h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, x.tel ? "Vérifier son numéro" : "Trouver son numéro"),
       h("div", { class: "actions" }, recherchesNumero(pseudo).map((r) => lien(r.url, r.texte)))),
     h("div", { class: "actions" },
       lien("https://annuaire-entreprises.data.gouv.fr/etablissement/" + x.siret, "Annuaire des entreprises"),

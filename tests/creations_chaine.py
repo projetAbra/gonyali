@@ -102,9 +102,21 @@ def jeu(edition):
     return uls, ets, geo
 
 
-def construire(fichiers, edition, stock, precedent, sortie, mode="auto", env=None):
+def ecrire_lieux(dossier, lieux):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    sys.path.insert(0, os.path.dirname(CHAINE))
+    import coordonnees as co
+    os.makedirs(dossier, exist_ok=True)
+    schema = pa.schema([(c, pa.float64() if c in ("lat", "lon") else pa.string()) for c in co.CHAMPS])
+    pq.write_table(pa.Table.from_pylist([co.ligne(**l) for l in lieux], schema=schema), os.path.join(dossier, "lieux-essai.parquet"))
+
+
+def construire(fichiers, edition, stock, precedent, sortie, mode="auto", env=None, coordonnees=None):
     cmd = [sys.executable, CHAINE, "--sortie", sortie, "--mode", mode, "--ul", fichiers[0], "--etab", fichiers[1], "--geo", fichiers[2],
            "--stock", stock, "--aujourdhui", edition, "--hors-reseau", "--travail", os.path.join(RACINE, "travail-" + edition)]
+    if coordonnees:
+        cmd += ["--coordonnees", coordonnees]
     if precedent:
         cmd += ["--precedent", precedent]
     r = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -205,7 +217,11 @@ def principal():
     ecrire(ets, f3[1], TYPES_ET)
     ecrire(geo, f3[2], {"siret": "VARCHAR", "x": "VARCHAR", "y": "VARCHAR", "qualite_xy": "VARCHAR", "epsg": "VARCHAR", "plg_code_commune": "VARCHAR"})
     sortie3 = os.path.join(RACINE, "edition3")
-    construire(f3, e3, s3, sortie1, sortie3)
+    # Une source de coordonnées : un numéro par SIRET, un autre pour un commerce voisin du même nom.
+    lieux = os.path.join(RACINE, "lieux")
+    ecrire_lieux(lieux, [dict(src="r", siret="90000000000011", tel="02 31 00 00 01", mail="contact@essai.fr", site="www.essai.fr"),
+                         dict(src="v", nom="Chez Jeanne", tel="+33 2 31 00 00 02", lat=49.1901, lon=-.3601)])
+    construire(f3, e3, s3, sortie1, sortie3, coordonnees=lieux)
     index3, l3 = lire(os.path.join(sortie3, "site"))
     assert index3["depuis"] == e1 and index3["stock"] == s3 and index3["passage"] == "complet", index3
     assert "90000000100011" not in l3, "la fermeture doit disparaître"
@@ -214,6 +230,10 @@ def principal():
     gardee = l3["90000000000011"]
     assert gardee["apparition"] == l1["90000000000011"]["apparition"], "une entreprise déjà là garde sa date d'arrivée"
     assert index3["nouvelles"] == 42, index3["nouvelles"]   # les 40 créations, et les deux établissements ouverts par des sociétés déjà là
+    r = l3["90000000000011"]
+    assert (r["tel"], r["mail"], r["site"], r["origine"]) == ("0231000001", "contact@essai.fr", "essai.fr", "r"), r
+    assert (l3["80000000400010"]["tel"], l3["80000000400010"]["origine"]) == ("0231000002", "v"), l3["80000000400010"]
+    assert index3["tels"] == {"r": 1, "v": 1} and index3["telsCiblables"] == 1 and sum(1 for x in l3.values() if x["tel"]) == 2, (index3["tels"], index3["telsCiblables"])   # Chez Jeanne est à une adresse de domiciliation
     # Les signaux du mois, datés de l'édition qui les a vus ; rien ailleurs.
     assert l3["80000001100028"]["signaux"] == "t:20270102", l3["80000001100028"]
     assert "80000001100010" not in l3

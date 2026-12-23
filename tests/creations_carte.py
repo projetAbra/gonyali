@@ -46,9 +46,10 @@ def donnees():
     uls = [dict(u, trancheEffectifsUniteLegale="01", caractereEmployeurUniteLegale="O") if u["siren"] == "900000003" else u for u in uls]
     x, y = ch.VERS_L93.transform(-0.3725, 49.1842)
     geo = [dict(g, x=str(x), y=str(y)) if g["siret"] == "90000000300011" else g for g in geo]
+    ch.ecrire_lieux(os.path.join(DOSSIER, "lieux"), [dict(src="r", siret="60000%04d00010" % i, tel="02310000%02d" % (10 + i), mail="contact%d@neuve.fr" % i, site="neuve%d.fr" % i) for i in range(6)])
     f2 = [os.path.join(DOSSIER, n) for n in ("ul2.parquet", "et2.parquet", "geo2.parquet")]
     ch.ecrire(uls, f2[0], ch.TYPES_UL); ch.ecrire(ets, f2[1], ch.TYPES_ET); ch.ecrire(geo, f2[2], types_geo)
-    ch.construire(f2, e2, (auj - dt.timedelta(days=1)).isoformat(), os.path.join(DOSSIER, "e1"), os.path.join(DOSSIER, "e2"))
+    ch.construire(f2, e2, (auj - dt.timedelta(days=1)).isoformat(), os.path.join(DOSSIER, "e1"), os.path.join(DOSSIER, "e2"), coordonnees=os.path.join(DOSSIER, "lieux"))
     return pathlib.Path(DOSSIER) / "e2" / "site"
 
 
@@ -148,6 +149,16 @@ def essai(page, url, mobile, site):
     expect(sv).to_contain_text(re.compile(r"En ce moment\s:\s1 première embauche"))
     sv.get_by_label("Avec un signal récent").uncheck()
 
+    # Avec un téléphone : le numéro dans la fiche, sa source, et le compte en face du filtre.
+    sv.get_by_label("Avec un téléphone").check()
+    expect(sv.locator("[data-k=etat-creations]")).to_contain_text(re.compile(r"^6 entreprises à l"))
+    lignes.first.click()
+    expect(sv.locator("a[href^='tel:0231000']").first).to_have_text(re.compile(r"02 31 00 00 1\d"))
+    expect(sv.locator("dl.infos")).to_contain_text(re.compile(r"Liste RGE de l.ADEME"))
+    sv.get_by_role("button", name="Retour").click()
+    page.locator("[data-k=entree-creations]" if mobile else "#b-creations").click()
+    sv.get_by_label("Avec un téléphone").uncheck()
+
     # Un clic sur une étincelle de la carte ouvre sa fiche ; on l'ajoute aux prospects.
     if mobile:
         page.evaluate("document.querySelector('#panneau').style.setProperty('--feuille', '88%')")   # la feuille en bas, la carte dégagée
@@ -194,6 +205,24 @@ def essai(page, url, mobile, site):
     lignes.first.click()
     expect(sv.locator("dl.infos")).to_contain_text(re.compile(r"Premiers salariés\s*repéré avec la mise à jour du"))
     expect(sv.get_by_text(re.compile(r"un bon moment pour appeler"))).to_be_visible()
+
+    # Des prospects sans numéro (un ancien export) : complétés d'un geste, sauf celui dont le numéro a été signalé faux.
+    page.wait_for_timeout(800)
+    n = page.evaluate("""() => new Promise((ok, ko) => {
+      const r = indexedDB.open("gonyali", 1);
+      r.onsuccess = () => {
+        const tx = r.result.transaction("kv", "readwrite"), s = tx.objectStore("kv"), q = s.get("prospects");
+        let n = 0;
+        q.onsuccess = () => { const l = q.result; l.forEach((p) => { if (p.tel) { p.tel = ""; p.mail = ""; if (!n++) p.telFaux = true; } }); s.put(l, "prospects"); };
+        tx.oncomplete = () => ok(n); tx.onerror = () => ko(tx.error);
+      };
+      r.onerror = () => ko(r.error);
+    })""")
+    assert n == 6, n
+    page.reload()
+    page.locator("#b-creations").click()
+    sv.locator("[data-k=completer-numeros]").click()
+    expect(page.get_by_text(re.compile(r"5 numéros ajoutés"))).to_be_visible(timeout=20000)
     assert not erreurs, erreurs
 
 

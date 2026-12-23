@@ -31,6 +31,8 @@ import unicodedata
 import duckdb
 import numpy as np
 
+import coordonnees
+
 ICI = os.path.dirname(os.path.abspath(__file__))
 FORMAT = 1
 ZMAX = 16                  # les tuiles les plus fines (environ 600 m de côté)
@@ -44,11 +46,12 @@ GEOCODAGE = "https://data.geopf.fr/geocodage"
 SOURCE = "Insee, base Sirene des entreprises et de leurs établissements (Licence Ouverte 2.0)"
 
 COLONNES = ["siret", "nom", "enseigne", "naf", "creation", "lat", "lon", "adresse", "cp", "commune", "insee", "nature",
-            "tranche", "drapeaux", "ecarte", "apparition", "signaux"]
+            "tranche", "drapeaux", "ecarte", "apparition", "signaux", "tel", "mail", "site", "origine"]
 # drapeaux : e employeur, s siège, l local ouvert depuis la création, d adresse de domiciliation, c position au centre de la commune
 # signaux : ce que les mises à jour ont révélé, « code:AAAAMMJJ » séparés par des virgules (date de la mise à jour qui l'a vu),
 #           gardés six mois. t déménagement (un nouvel établissement remplace un ancien fermé), o ouverture d'un autre
 #           établissement, s premiers salariés.
+# tel, mail, site, origine : voir coordonnees.py (dix chiffres ; le domaine seul ; une lettre pour la source).
 # ecarte : profil écarté d'habitude. i SCI et locations immobilières, h holding ou fonds, a association,
 #          p production d'électricité, v coursier ou vente à domicile.
 ECARTES_NAF = {"68.20A": "i", "68.20B": "i", "41.10D": "i", "70.10Z": "h", "64.20Z": "h", "64.30Z": "h", "66.30Z": "h",
@@ -400,6 +403,7 @@ def depuis_tuile(e):
         "tranche": e["tranche"], "employeur": "e" in d, "adresse": e["adresse"], "cp": e["cp"], "commune": e["commune"],
         "insee": e["insee"], "lat": float(e["lat"]), "lon": float(e["lon"]), "lx": None, "ly": None, "commune_seule": "c" in d,
         "local": "l" in d, "apparition": iso_de_compact(e["apparition"]), "signaux": e.get("signaux", ""),
+        "tel": e.get("tel", ""), "mail": e.get("mail", ""), "site": e.get("site", ""), "origine": e.get("origine", ""),
     }
 
 
@@ -666,7 +670,7 @@ def publier(lignes, sortie, meta, naf08):
     index_tuiles, total = [], {"n": 0, "nv": 0}
     deps = {}
     for z, tx, ty, a, b in feuilles:
-        stats = [0, 0, 0, 0, 0, 0]  # n, écartées, domiciliées (non écartées), nouvelles ciblables, nouvelles en tout, ciblables avec un signal
+        stats = [0, 0, 0, 0, 0, 0, 0]  # n, écartées, domiciliées (non écartées), nouvelles ciblables, nouvelles en tout, ciblables avec un signal, avec un téléphone
         sl, so, texte = 0.0, 0.0, []
         for i in ordre[a:b]:
             x = lignes[i]
@@ -684,26 +688,31 @@ def publier(lignes, sortie, meta, naf08):
             ciblable_signal = bool(x.get("signaux")) and not x["ecarte"] and "d" not in x["drapeaux"]
             if ciblable_signal:
                 st[5] += 1
+            ciblable_tel = bool(x.get("tel")) and x["origine"] != "a" and not x["ecarte"] and "d" not in x["drapeaux"]
+            if ciblable_tel:
+                st[6] += 1
             sl += x["lat"]
             so += x["lon"]
             texte.append("\t".join([x["siret"], x["nom"], x["enseigne"], x["naf"], compact(x["creation"]), "%.5f" % x["lat"], "%.5f" % x["lon"],
                                     x["adresse"], x["cp"], x["commune"], x["insee"], x["nature"], x["tranche"], x["drapeaux"], x["ecarte"],
-                                    compact(x["apparition"]), x.get("signaux", "")]))
+                                    compact(x["apparition"]), x.get("signaux", ""),
+                                    x.get("tel", ""), x.get("mail", ""), x.get("site", ""), x.get("origine", "")]))
             dp = departement(x["insee"])
             if dp:
-                g = deps.setdefault(dp, {"s": [0, 0, 0, 0, 0, 0], "lat": [], "lon": []})
+                g = deps.setdefault(dp, {"s": [0, 0, 0, 0, 0, 0, 0], "lat": [], "lon": []})
                 g["s"][0] += 1
                 g["s"][1] += 1 if x["ecarte"] else 0
                 g["s"][2] += 1 if (not x["ecarte"] and "d" in x["drapeaux"]) else 0
                 g["s"][3] += 1 if (nouvelle and not x["ecarte"] and "d" not in x["drapeaux"]) else 0
                 g["s"][4] += 1 if nouvelle else 0
                 g["s"][5] += 1 if ciblable_signal else 0
+                g["s"][6] += 1 if ciblable_tel else 0
                 g["lat"].append(x["lat"])
                 g["lon"].append(x["lon"])
         with gzip.open(os.path.join(site, "t", "%d-%d-%d.tsv.gz" % (z, tx, ty)), "wt", encoding="utf-8", compresslevel=9) as g:
             g.write("\n".join(texte) + "\n")
         n = b - a
-        index_tuiles.append([z, tx, ty] + stats[:5] + [round(sl / n, 4), round(so / n, 4), stats[5]])
+        index_tuiles.append([z, tx, ty] + stats[:5] + [round(sl / n, 4), round(so / n, 4), stats[5], stats[6]])
         total["n"] += n
         total["nv"] += stats[4]
     index_deps = []
@@ -711,14 +720,19 @@ def publier(lignes, sortie, meta, naf08):
         la, lo = np.array(g["lat"]), np.array(g["lon"])
         index_deps.append([dp] + g["s"][:5] + [round(float(np.median(la)), 4), round(float(np.median(lo)), 4),
                                                round(float(np.percentile(la, 1)), 4), round(float(np.percentile(lo, 1)), 4),
-                                               round(float(np.percentile(la, 99)), 4), round(float(np.percentile(lo, 99)), 4), g["s"][5]])
+                                               round(float(np.percentile(la, 99)), 4), round(float(np.percentile(lo, 99)), 4), g["s"][5], g["s"][6]])
     signales = {}
     for x in lignes:
         for code in lire_signaux(x.get("signaux", ""), "0000-00-00"):
             signales[code] = signales.get(code, 0) + 1
-    index = dict(meta, format=FORMAT, total=total["n"], nouvelles=total["nv"], signaux=signales, colonnes=COLONNES,
-                 champsTuiles=["z", "x", "y", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "signaux"],
-                 champsDeps=["code", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "sud", "ouest", "nord", "est", "signaux"],
+    origines = {}
+    for x in lignes:
+        if x.get("tel") and x["origine"] != "a":
+            origines[x["origine"]] = origines.get(x["origine"], 0) + 1
+    index = dict(meta, format=FORMAT, tels=origines, mails=sum(1 for x in lignes if x.get("mail")),
+                 telsCiblables=sum(t[-1] for t in index_tuiles), total=total["n"], nouvelles=total["nv"], signaux=signales, colonnes=COLONNES,
+                 champsTuiles=["z", "x", "y", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "signaux", "tels"],
+                 champsDeps=["code", "n", "ecartees", "domiciliees", "nouvellesCiblables", "nouvelles", "lat", "lon", "sud", "ouest", "nord", "est", "signaux", "tels"],
                  tuiles=index_tuiles, deps=index_deps, source=SOURCE)
     with open(os.path.join(site, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
@@ -743,6 +757,8 @@ def principal():
     a.add_argument("--stock", help="date du stock pour les fichiers donnés à la main")
     a.add_argument("--aujourdhui")
     a.add_argument("--hors-reseau", action="store_true")
+    a.add_argument("--coordonnees", default="", help="dossier des sources de coordonnées (coordonnees.py)")
+    a.add_argument("--budget-sites", type=int, default=5400, help="secondes au plus pour lire les sites des entreprises")
     a.add_argument("--budget-geocodage", type=int, default=1500, help="secondes au plus pour géocoder les adresses")
     o = a.parse_args()
     edition = o.aujourdhui or dt.date.today().isoformat()
@@ -873,6 +889,7 @@ def principal():
             dire("  exemple", x["siret"], "|", x["nature"], "|", x["adresse"], "|", x["cp"], x["commune"], "|", x["insee"] or "sans code commune")
 
     assembler(lignes, prec, edition, stock)
+    sites = coordonnees.completer(lignes, o.coordonnees, prec, etat_prec, edition, 0 if o.hors_reseau else o.budget_sites)
     meta = {"edition": edition, "stock": meta_stock, "depuis": depuis, "periode": periode, "jusqua": jusqua,
             "passage": mode, "sansPosition": perdues}
     publier(lignes, o.sortie, meta, naf08)
@@ -880,6 +897,8 @@ def principal():
     os.makedirs(etat, exist_ok=True)
     with open(os.path.join(etat, "naf2025-vers-naf2008.json"), "w", encoding="utf-8") as f:
         json.dump(table25, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    with gzip.open(os.path.join(etat, "sites.json.gz"), "wt", encoding="utf-8") as f:
+        json.dump(sites, f, separators=(",", ":"))
     with open(os.path.join(etat, "communes.json"), "w", encoding="utf-8") as f:
         json.dump(centres, f, separators=(",", ":"), sort_keys=True)
 

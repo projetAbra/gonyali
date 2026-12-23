@@ -60,7 +60,7 @@ async function ouvrirObjectifs() {
     const actuel = objectifFixe(mois, equipe), fait = pris(q);
     const champ = h("input", { class: "saisie", type: "number", min: 0, step: 1, inputmode: "numeric", value: actuel.rdv || "", placeholder: "0", "aria-label": "Rendez-vous à prendre : " + nom });
     champs.push({ equipe, champ, avant: actuel.rdv });
-    return h("label", { class: "ligne ligne-objectif" }, h("span", { style: { display: "grid" } }, h("span", null, nom), h("span", { class: "aide" }, pluriel(fait, "pris", "pris") + " en " + nomMois(avant))), champ);
+    return h("label", { class: "ligne ligne-objectif" }, h("span", { style: { display: "grid" } }, h("span", null, nom), h("span", { class: "aide" }, (fait ? fmt.format(fait) + " pris" : "Aucun pris") + " en " + nomMois(avant))), champ);
   };
   const total = h("p", { class: "aide" });
   const somme = () => { const t = champs.filter((c) => c.equipe).reduce((s, c) => s + (Number(c.champ.value) || 0), 0); total.textContent = fr("Somme des équipes : " + fmt.format(t) + " rendez-vous."); };

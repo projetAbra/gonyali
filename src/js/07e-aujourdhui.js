@@ -40,8 +40,8 @@ function instantAppels() {
   const reste = Math.max(0, objectif - j.appels);
   return carteInstant("Vos appels du jour", [
     h("div", { class: "instant-corps" }, objectif ? anneauProgres(j.appels / objectif, { centre: fmt.format(j.appels), texte: j.appels + " appels sur " + objectif }) : h("p", { class: "instant-chiffre" }, fmt.format(j.appels)),
-      h("div", { class: "instant-texte" }, h("p", { class: "fort" }, objectif ? (reste ? (reste > 1 ? "Encore " + fmt.format(reste) + " appels" : "Encore un appel") + " pour vos " + fmt.format(objectif) : "Objectif du jour atteint") : j.appels > 1 ? "appels passés" : "appel passé"),
-        h("p", null, pluriel(j.joints, "joint") + ", " + pluriel(j.rdv, "rendez-vous pris", "rendez-vous pris") + "."))),
+      h("div", { class: "instant-texte" }, h("p", { class: "fort" }, objectif ? (!j.appels ? pluriel(objectif, "appel") + " à passer aujourd'hui" : reste ? (reste > 1 ? "Encore " + fmt.format(reste) + " appels" : "Encore un appel") + " pour vos " + fmt.format(objectif) : "Objectif du jour atteint") : j.appels > 1 ? "appels passés" : "appel passé"),
+        j.appels || j.rdv ? h("p", null, pluriel(j.joints, "joint") + ", " + pluriel(j.rdv, "rendez-vous pris", "rendez-vous pris") + ".") : objectif ? h("p", null, "Aucun pour l'instant.") : null)),
     phrase ? h("p", { class: "instant-conseil" }, icone("etincelle"), h("span", null, phrase)) : null,
     h("div", { class: "actions" }, f.liste.length ? h("button", { class: "btn btn-plein btn-grand", type: "button", onclick: () => modeAppels(f.liste, { titre: "Vos appels", campagnePour: f.campagnePour }) }, icone("telephone"), f.rappels ? "Commencer par " + pluriel(f.rappels, "rappel") : "Appeler")
       : h("button", { class: "btn", type: "button", onclick: () => montrerOnglet("prospects") }, "Choisir des prospects"),
@@ -103,7 +103,7 @@ function instantMois(q) {
   const mois = moisActuel(), objectif = objectifDuPerimetre(q, mois), pr = projeterMois(rdvsPrisLe(q), objectif);
   return carteInstant("Rendez-vous pris en " + nomMois(mois) + (q.tout ? "" : ", " + q.nom), [
     h("div", { class: "instant-mois" }, h("p", { class: "instant-chiffre" }, fmt.format(pr.fait)), objectif ? h("p", { class: "sur" }, "sur " + fmt.format(objectif) + " visés") : null),
-    graphMois(pr, { hauteur: 124 }),
+    pr.fait || objectif ? graphMois(pr, { hauteur: 124 }) : null,
     h("p", { class: "instant-phrase" }, phraseProjection(pr)),
     h("div", { class: "actions" }, h("button", { class: "btn btn-plein", type: "button", onclick: () => montrerOnglet("pilotage") }, icone("graphique"), "Voir le pilotage"),
       peutReglerObjectifs() ? h("button", { class: "btn", type: "button", onclick: ouvrirObjectifs }, objectif ? "Objectifs" : "Fixer un objectif") : null)
@@ -133,29 +133,44 @@ const RAISONS_TACHES = {
   messages: () => ["Répondre", "Des collègues vous ont écrit."],
   appeler: (n) => ["Appeler", "Encore " + pluriel(n, "appel") + " pour votre objectif du jour."]
 };
+// Tant que personne n'a appelé, « tout est à jour » serait trompeur : l'encadrement lit les premiers gestes, dans l'ordre.
+function premiersPas(q) {
+  if (!estGerant() || !etat.prospects.length || tousLesAppels((a) => !a.importe && appelDuPerimetre(a, q)).length) return [];
+  const l = [], c = etat.campagnes.filter((x) => !x.archivee && campagneDuPerimetre(x, q)).map((x) => ({ c: x, n: fileAppels(x).length })).filter((x) => x.n).sort((x, y) => y.n - x.n)[0];
+  if (c) l.push({ cle: "campagne", n: c.n, titre: "Commencer la campagne", raison: "« " + c.c.nom + " » attend son premier appel.", fn: () => ouvrirCampagne(c.c) });
+  else {
+    const p = etat.prospects.filter((x) => x.tel && dansLaSelectionDuPerimetre(x) && !exclu(x) && !etatDe(x).statut);
+    if (p.length) l.push({ cle: "campagne", n: p.length, titre: "Lancer une campagne", raison: p.length > 1 ? "Ils ont un téléphone, et personne ne les a appelés." : "Il a un téléphone, et personne ne l'a appelé.", fn: () => nouvelleCampagne(p.sort((x, y) => y.score - x.score)) });
+  }
+  if (partageActif() && monNiveau() === "bu" && !partage.membres.some((m) => ["teleprospecteur", "ic_vad"].includes(m.poste))) l.push({ cle: "inviter", titre: "Inviter ceux qui appellent", raison: "Aucun téléprospecteur n'a encore rejoint l'espace.", fn: () => ouvrirEspaceConnecte("inviter") });
+  if (peutReglerObjectifs() && !objectifDuPerimetre(q, moisActuel())) l.push({ cle: "objectif", titre: "Fixer l'objectif du mois", raison: "Vous saurez chaque jour s'il est à portée.", fn: ouvrirObjectifs });
+  return l;
+}
 const deJour = (iso) => (iso === ajouterJours(aujourdhui(), 1) ? "de demain" : "de " + jourTexte(iso).split(" ")[0]);
 const ORDRE_TACHES = ["rappels", "confirmer", "noter", "relancer", "messages", "appeler", "saisir"];
-function maJournee(taches) {
+function maJournee(taches, pas) {
   const l = taches.slice(), m = messagesNonLus();
   if (m) l.push({ cle: "messages", n: m, fn: () => ouvrirMessages(), urgent: true });
   const objectif = Math.max(0, ...mesCampagnes().map((c) => c.objectifAppels || 0)), reste = objectif - bilanDuJour(monNom(), monId()).appels;
   if (objectif && reste > 0 && (!estGerant() || mesCampagnes().length)) { const f = maFile(); if (f.liste.length) l.push({ cle: "appeler", n: reste, fn: () => modeAppels(f.liste, { titre: "Vos appels", campagnePour: f.campagnePour }) }); }
   l.sort((a, b) => ORDRE_TACHES.indexOf(a.cle) - ORDRE_TACHES.indexOf(b.cle));
-  return h("section", { class: "bloc ma-journee" }, h("h3", { class: "titre-bloc" }, "Ma journée"),
-    l.length ? h("ol", { class: "groupe-liste etapes-jour" }, l.map((x, i) => { const [titre, raison] = (RAISONS_TACHES[x.cle] || (() => [x.texte, ""]))(x.n);
-      return h("li", null, h("button", { class: "etape-jour", type: "button", "data-k": "tache:" + x.cle, onclick: x.fn }, h("i", null, String(i + 1)), h("span", { class: "personne-texte" }, h("b", null, titre), h("small", null, raison)), h("b", { class: "nombre" + (x.urgent ? " urgent" : "") }, fmt.format(x.n)))); }))
+  const demarre = !l.length && pas.length > 0;
+  l.push(...pas);
+  return h("section", { class: "bloc ma-journee" }, h("h3", { class: "titre-bloc" }, demarre ? "Pour démarrer" : "Ma journée"),
+    l.length ? h("ol", { class: "groupe-liste etapes-jour" }, l.map((x, i) => { const [titre, raison] = x.titre ? [x.titre, x.raison] : (RAISONS_TACHES[x.cle] || (() => [x.texte, ""]))(x.n);
+      return h("li", null, h("button", { class: "etape-jour", type: "button", "data-k": "tache:" + x.cle, onclick: x.fn }, h("i", null, String(i + 1)), h("span", { class: "personne-texte" }, h("b", null, titre), h("small", null, raison)), x.n ? h("b", { class: "nombre" + (x.urgent ? " urgent" : "") }, fmt.format(x.n)) : h("span", { class: "fin" }, icone("chevron")))); }))
       : h("div", { class: "groupe-liste rien-a-faire" }, h("span", { class: "rond" }, icone("coche")), h("div", null, h("p", { class: "fort" }, "Tout est à jour."), h("p", { class: "aide" }, "Ni rappel, ni rendez-vous à confirmer, ni résultat en attente."))));
 }
 // Quatre chiffres, choisis selon ce que l'on fait. Chacun ouvre l'endroit d'où il vient.
 function chiffresDuJour(q, gerant, com) {
   const auj = aujourdhui(), l = [], versAgenda = (vue) => () => { etat.agenda.vue = vue; montrerOnglet("agenda"); };
   const dansQ = (r) => (gerant ? rdvDuPerimetre(r, q) : com ? r.commercial === com.id : true), enCours = etat.rdvs.filter((r) => r.type === "rdv" && r.statut !== "annule" && ["devis", "relancer"].includes(r.resultat) && dansQ(r)), somme = (x) => x.reduce((s, r) => s + (montantDe(r) || 0), 0);
-  const affairesT = tuileChiffre("graphique", "Affaires en cours", fmtEuros.format(somme(enCours)), pluriel(enCours.length, "devis ou relance", "devis et relances"), "--indigo", versAgenda("affaires"));
+  const affairesT = tuileChiffre("graphique", "Affaires en cours", fmtEuros.format(somme(enCours)), enCours.length ? pluriel(enCours.length, "devis ou relance", "devis et relances") : "aucun devis ni relance", "--indigo", versAgenda("affaires"));
   const duJour = etat.rdvs.filter((r) => r.type === "rdv" && r.date === auj && r.statut !== "annule" && dansQ(r)), venir = etat.rdvs.filter((r) => r.type === "rdv" && r.statut === "prevu" && r.date > auj && dansQ(r)).length;
   const rdvsT = tuileChiffre("calendrier", "Rendez-vous du jour", fmt.format(duJour.length), venir ? fmt.format(venir) + " à venir ensuite" : "aucun autre à venir", "--rouge", versAgenda("semaine"));
   if (com && !gerant) {
     const mois = moisActuel(), ventes = etat.rdvs.filter((r) => r.commercial === com.id && r.resultat === "vendu" && r.statut !== "annule" && jourDuResultat(r).slice(0, 7) === mois);
-    l.push(rdvsT, affairesT, tuileChiffre("coche", "Vendu en " + nomMois(mois), fmtEuros.format(somme(ventes)), pluriel(ventes.length, "vente"), "--vert", versAgenda("affaires")));
+    l.push(rdvsT, affairesT, tuileChiffre("coche", "Vendu en " + nomMois(mois), fmtEuros.format(somme(ventes)), ventes.length ? pluriel(ventes.length, "vente") : "aucune vente", "--vert", versAgenda("affaires")));
     const passes = etat.rdvs.filter((r) => r.commercial === com.id && r.type === "rdv" && r.statut === "fait" && r.date >= ajouterJours(auj, -90)), v = passes.filter((r) => r.resultat === "vendu").length;
     l.push(tuileChiffre("cible", "Une vente pour", v ? fmt1.format(passes.length / v) : "…", v ? "rendez-vous tenus, sur 90 jours" : "pas encore de vente sur 90 jours", "--bleu", versAgenda("liste")));
     return h("div", { class: "tuiles" }, l);
@@ -163,13 +178,15 @@ function chiffresDuJour(q, gerant, com) {
   const nom = monNom(), dansA = (a) => (gerant ? appelDuPerimetre(a, q) : !partageActif() || a.uid === monId() || a.par === nom);
   const ouvres = joursOuvres(ajouterJours(auj, -16), ajouterJours(auj, -1)).slice(-10), appels = tousLesAppels((a) => !a.importe && a.le && a.le.slice(0, 10) >= ajouterJours(ouvres[0] || auj, -1) && dansA(a)), leJour = (a) => isoLocal(new Date(a.le)), aujA = appels.filter((a) => leJour(a) === auj);
   const moyenne = (x) => (ouvres.length ? x.filter((a) => ouvres.includes(leJour(a))).length / ouvres.length : 0), joints = aujA.filter((a) => JOINTS.includes(a.issue)).length, pris = aujA.filter((a) => a.issue === "rdv").length;
-  l.push(tuileChiffre("telephone", "Appels aujourd'hui", fmt.format(aujA.length), "d'habitude " + fmt.format(Math.round(moyenne(appels))) + " par jour", "--vert", () => montrerOnglet("phoning")),
-    tuileChiffre("etincelle", "Rendez-vous pris aujourd'hui", fmt.format(pris), "d'habitude " + fmt1.format(moyenne(appels.filter((a) => a.issue === "rdv"))) + " par jour", "--orange", () => montrerOnglet("pilotage")));
+  const habitude = (m, f) => (m ? "d'habitude " + f.format(f === fmt ? Math.round(m) || 1 : m) + " par jour" : "aucun les deux semaines d'avant");
+  l.push(tuileChiffre("telephone", "Appels aujourd'hui", fmt.format(aujA.length), habitude(moyenne(appels), fmt), "--vert", () => montrerOnglet("phoning")),
+    tuileChiffre("etincelle", "Rendez-vous pris aujourd'hui", fmt.format(pris), habitude(moyenne(appels.filter((a) => a.issue === "rdv")), fmt1), "--orange", () => montrerOnglet("pilotage")));
   if (gerant) l.push(rdvsT, affairesT);
   else {
     const mois = moisActuel(), duMois = etat.rdvs.filter((r) => r.type === "rdv" && r.creeLe && normaliser(r.prisPar || "") === normaliser(nom || "") && isoLocal(new Date(r.creeLe)).slice(0, 7) === mois);
-    l.push(tuileChiffre("bulle", "Joints aujourd'hui", aujA.length ? pct(joints / aujA.length) : "…", fmt.format(joints) + " sur " + pluriel(aujA.length, "appel"), "--bleu", () => montrerOnglet("pilotage")),
-      tuileChiffre("calendrier", "Vos rendez-vous de " + nomMois(mois), fmt.format(duMois.length), pluriel(duMois.filter((r) => r.resultat === "vendu").length, "devenu une vente", "devenus des ventes"), "--rouge", () => montrerOnglet("pilotage")));
+    const vendus = duMois.filter((r) => r.resultat === "vendu").length, avenir = duMois.filter((r) => r.statut === "prevu" && r.date >= auj).length;
+    l.push(tuileChiffre("bulle", "Joints aujourd'hui", aujA.length ? pct(joints / aujA.length) : "…", aujA.length ? fmt.format(joints) + " sur " + pluriel(aujA.length, "appel") : "aucun appel aujourd'hui", "--bleu", () => montrerOnglet("pilotage")),
+      tuileChiffre("calendrier", "Vos rendez-vous de " + nomMois(mois), fmt.format(duMois.length), vendus ? pluriel(vendus, "devenu une vente", "devenus des ventes") : avenir ? fmt.format(avenir) + " encore à venir" : duMois.length ? "pas encore de vente" : "aucun pour l'instant", "--rouge", () => montrerOnglet("pilotage")));
   }
   return h("div", { class: "tuiles" }, l);
 }
@@ -238,10 +255,10 @@ function rdvsDuJour(q) {
   const auj = aujourdhui();
   return etat.rdvs.filter((r) => r.type === "rdv" && r.date === auj && r.statut !== "annule" && rdvMeConcerne(r, q)).sort(triRdv);
 }
-function blocRdvsDuJour(l, seul) {
+function blocRdvsDuJour(l, seul, autres) {   // « autres » : la carte noire montre déjà le prochain
   if (!l.length) return null;
   const m = maintenantMinutes();
-  return h("section", { class: "bloc" }, h("div", { class: "tete-bloc" }, h("h3", { class: "titre-bloc" }, pluriel(l.length, "rendez-vous aujourd'hui", "rendez-vous aujourd'hui")), h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => montrerOnglet("agenda") }, "L'agenda")),
+  return h("section", { class: "bloc" }, h("div", { class: "tete-bloc" }, h("h3", { class: "titre-bloc" }, autres ? pluriel(l.length, "autre rendez-vous aujourd'hui", "autres rendez-vous aujourd'hui") : pluriel(l.length, "rendez-vous aujourd'hui", "rendez-vous aujourd'hui")), h("button", { class: "btn btn-petit btn-texte", type: "button", onclick: () => montrerOnglet("agenda") }, "L'agenda")),
     h("div", { class: "groupe-liste" }, l.slice(0, GRAND.matches ? 4 : 6).map((r) => {
       const com = commercialDe(r.commercial), passe = minutesDe(r.heure) + r.duree < m;
       return h("button", { class: "ligne rdv-jour" + (passe ? " passe" : ""), type: "button", "data-k": "rdv:" + r.id, onclick: () => ouvrirRdvFiche(r) }, h("b", { class: "heure-rdv" }, heureTexte(minutesDe(r.heure))),
@@ -286,13 +303,15 @@ function rendreAujourdhui() {
   const taches = mesTaches(q), duJour = rdvsDuJour(q);
   // Une seule carte noire : celle du métier principal. À côté, par quoi commencer ; dessous, les chiffres, puis le détail.
   const principal = gerant ? instantMois(q) : com ? instantRdv(com) : appelle ? instantAppels() : null;
-  const perso = !!com && !gerant, terrain = com && com.canal !== "distance" ? entreeTerrain() : null, rdvsBloc = blocRdvsDuJour(perso ? duJour.filter((r) => r !== prochainRdv(com)) : duJour, perso);
+  const perso = !!com && !gerant, terrain = com && com.canal !== "distance" ? entreeTerrain() : null, reste = perso ? duJour.filter((r) => r !== prochainRdv(com)) : duJour, rdvsBloc = blocRdvsDuJour(reste, perso, reste.length < duJour.length);
+  // Le grand côté d'abord : s'il n'a rien à montrer, le premier bloc du petit côté y passe.
+  const milieu = [blocConstats(q, !gerant), !gerant && appelle ? blocProchains() : null, gerant ? blocEquipeDuJour(q) : null].filter(Boolean), bord = [gerant ? blocAgences(q) : rdvsBloc, blocDirectCourt()].filter(Boolean);
+  if (!milieu.length && bord.length) milieu.push(bord.shift());
   const zone = (classe, enfants) => { const l = enfants.flat().filter(Boolean); return l.length ? h("div", { class: classe }, l) : null; };
   v.appendChild(h("div", { class: "grille-jour" }, [
-    zone("large", [principal, gerant ? null : terrain]), zone("cote", [maJournee(taches), gerant ? terrain : null, gerant ? rdvsBloc : null]),
+    zone("large", [principal, gerant ? null : terrain]), zone("cote", [maJournee(taches, premiersPas(q)), gerant ? terrain : null, gerant ? rdvsBloc : null]),
     zone("pleine", [chiffresDuJour(q, gerant, com)]),
-    zone("large", [blocConstats(q, !gerant), !gerant && appelle ? blocProchains() : null, gerant ? blocEquipeDuJour(q) : null]),
-    zone("cote", [gerant ? blocAgences(q) : rdvsBloc, blocDirectCourt()])].filter(Boolean)));
+    zone("large", milieu), zone("cote", bord)].filter(Boolean)));
   v.appendChild(h("p", { class: "signature signature-page" }, NOM_OUTIL + ". " + SIGNATURE + "."));
   remettre();
   v.scrollTop = haut;

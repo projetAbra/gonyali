@@ -119,9 +119,10 @@ function affaires(v, c, liste) {
   const par = {}; COLONNES_AFFAIRES.forEach(([k]) => { par[k] = []; });
   l.forEach((r) => { const k = colonneAffaire(r); if (par[k]) par[k].push(r); });
   const somme = (x) => x.reduce((s, r) => s + (montantDe(r) || 0), 0), enCours = par.devis.concat(par.relancer), mois = moisActuel(), duMois = par.vendu.filter((r) => jourDuResultat(r).slice(0, 7) === mois), sansMontant = enCours.filter((r) => montantDe(r) === null).length;
-  v.appendChild(h("div", { class: "tuiles trois" }, tuileChiffre("graphique", "En cours", fmtEuros.format(somme(enCours)), pluriel(enCours.length, "affaire") + (sansMontant ? ", dont " + fmt.format(sansMontant) + " sans montant" : ""), "--indigo"),
-    tuileChiffre("coche", "Vendu en " + nomMois(mois), fmtEuros.format(somme(duMois)), pluriel(duMois.length, "vente"), "--vert"),
-    tuileChiffre("horloge", "Relances en retard", fmt.format(enCours.filter((r) => r.relance && r.relance < auj).length), "à passer aujourd'hui : " + fmt.format(enCours.filter((r) => r.relance === auj).length), "--orange")));
+  const duJourA = enCours.filter((r) => r.relance === auj).length;
+  v.appendChild(h("div", { class: "tuiles trois" }, tuileChiffre("graphique", "En cours", fmtEuros.format(somme(enCours)), (enCours.length ? pluriel(enCours.length, "affaire") : "aucune affaire") + (sansMontant ? ", dont " + fmt.format(sansMontant) + " sans montant" : ""), "--indigo"),
+    tuileChiffre("coche", "Vendu en " + nomMois(mois), fmtEuros.format(somme(duMois)), duMois.length ? pluriel(duMois.length, "vente") : "aucune vente", "--vert"),
+    tuileChiffre("horloge", "Relances en retard", fmt.format(enCours.filter((r) => r.relance && r.relance < auj).length), (duJourA ? fmt.format(duJourA) : "aucune") + " à passer aujourd'hui", "--orange")));
   par.avenir.sort(triRdv); par.noter.sort(triRdv);
   ["devis", "relancer"].forEach((k) => par[k].sort((a, b) => String(a.relance || "9").localeCompare(String(b.relance || "9"))));
   ["vendu", "sanssuite"].forEach((k) => par[k].sort((a, b) => String(b.resultatLe || b.date).localeCompare(String(a.resultatLe || a.date))));

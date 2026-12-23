@@ -703,7 +703,8 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
   .pleine { grid-column: 1 / -1; }
   .tuiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .grille-pilotage > .moitie > .tuiles:first-child { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; height: 100%; }
-  .grille-pilotage > .moitie > .tuiles:first-child .tuile { align-content: space-between; padding: 18px; }
+  .grille-pilotage > .moitie > .tuiles:first-child .tuile { grid-template-rows: auto auto auto 1fr; align-content: stretch; padding: 18px; }
+  .grille-pilotage > .moitie > .tuiles:first-child .tuile > .tendance { align-self: end; }
 }
 @media (max-width: 1000px) {
   .colonne { display: contents; }
@@ -1039,6 +1040,7 @@ dl.infos dt:first-of-type, dl.infos dt:first-of-type + dd { box-shadow: none; }
 .etape-jour:hover { background: var(--remplissage-2); }
 .etape-jour > i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: color-mix(in srgb, var(--espace) 17%, var(--plein)); color: color-mix(in srgb, var(--espace) 52%, var(--texte)); font-style: normal; font-size: 16px; font-weight: 700; }
 .etape-jour .personne-texte b { white-space: normal; }
+.etape-jour .fin { color: var(--texte-3); }
 .rien-a-faire { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 13px; align-items: center; padding: 15px; }
 .rien-a-faire .rond { background: var(--teinte-vert); color: color-mix(in srgb, var(--vert) 72%, var(--texte)); }
 @media (min-width: 1001px) {

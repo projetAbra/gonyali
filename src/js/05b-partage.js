@@ -1111,9 +1111,11 @@ async function ouvrirEspace(mode, code) {
   }
   await rejoindreEquipeInvitee();
 }
-async function ouvrirEspaceConnecte() {
+async function ouvrirEspaceConnecte(vers) {
   try { await actualiserMembres(); } catch (e) { gererErreurPartage(e); }
   if (!partage.espace) return;
+  // Venu pour inviter : le lien est tout de suite sous les yeux, même sur un petit écran.
+  if (vers === "inviter") setTimeout(() => { const z = $("#inviter-equipe"), b = z && $(".btn-plein", z); if (b) { z.scrollIntoView({ block: "center" }); b.focus({ preventScroll: true }); } }, 120);
   const esp = partage.espace, admin = esp.role === "admin";
   const statutTexte = () => {
     const n = partage.sortants.size;
@@ -1153,7 +1155,7 @@ async function ouvrirEspaceConnecte() {
     const org = partage.org, monEquipe = equipeOrg(esp.equipe);
     const resume = [pluriel(partage.membres.length, "membre"), org.regions.length ? pluriel(org.regions.length, "région") : "", org.equipes.length ? pluriel(org.equipes.length, "équipe") : "",
       demandes ? pluriel(demandes, "demande de poste", "demandes de poste") : ""].filter(Boolean).join(", ");
-    const invitation = admin || gerant ? h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, "Inviter l'équipe"),
+    const invitation = admin || gerant ? h("div", { class: "bloc", id: "inviter-equipe" }, h("h3", { class: "titre-section" }, "Inviter l'équipe"),
       h("p", { class: "aide" }, "Envoyez ce lien à vos collègues (Teams, SMS, e-mail) : ils choisissent leur mot de passe et leur poste, puis arrivent dans l'espace. Le code seul fonctionne aussi."),
       h("p", { class: "code-invitation" }, codeLisible(esp.code)),
       h("div", { class: "actions" },

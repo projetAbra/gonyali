@@ -99,7 +99,7 @@ function exporterCampagne(c) {
     lignes: (c.appelants.length ? c.appelants : [""]).map((a) => { const x = statsCampagne(c, a); return [a || "Tous", x.total, x.appeles, x.joints, x.rdv, x.file, x.tentatives]; })
       .concat(c.appelants.length > 1 ? [["Total", s.total, s.appeles, s.joints, s.rdv, s.file, s.tentatives]] : []) });
   feuilles.push(feuilleInfos([["Campagne", c.nom + ", lancée le " + dateTexte(c.creeLe.slice(0, 10))], ["Objectif", c.objectif ? pluriel(c.objectif, "rendez-vous", "rendez-vous") : "aucun"],
-    ["Bilan", fmt.format(s.appeles) + " appelés sur " + fmt.format(s.total) + ", " + fmt.format(s.joints) + " joints, " + pluriel(s.rdv, "rendez-vous", "rendez-vous")]]));
+    ["Bilan", pluriel(s.appeles, "appelé") + " sur " + fmt.format(s.total) + ", " + pluriel(s.joints, "joint") + ", " + pluriel(s.rdv, "rendez-vous", "rendez-vous")]]));
   livrer("Gonyali campagne " + c.nom + " " + jourFichier(), feuilles, "Campagne exportée : une liste par appelant, dans l'ordre d'appel.");
 }
 function lienItineraire(a, b) {

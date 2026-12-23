@@ -545,6 +545,16 @@ def surveiller(page, erreurs, nom):
 nav_devices = {}
 
 
+def ferie(d):
+    """Les jours fériés de France : les dates fixes, puis Pâques (calcul de Meeus) et ce qui en dépend."""
+    a, b, c = d.year % 19, d.year // 100, d.year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    e = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * e) // 451
+    paques = date(d.year, (h + e - 7 * m + 114) // 31, (h + e - 7 * m + 114) % 31 + 1)
+    return (d.month, d.day) in {(1, 1), (5, 1), (5, 8), (7, 14), (8, 15), (11, 1), (11, 11), (12, 25)} or (d - paques).days in (1, 39, 50)
+
+
 def main():
     s = base.serveur()
     url = "http://127.0.0.1:%d/index.html" % s.server_address[1]
@@ -771,14 +781,15 @@ def main():
         va.get_by_role("group", name="Vue de l'agenda").get_by_role("button", name="Semaine").click()
         try:
             expect(va.locator(".calendrier .jour-heures").first).to_be_visible(timeout=5000)
-            expect(va.locator(".calendrier .jour-heures")).to_have_count(5)
+            # Les congés de Camille tombent le lendemain du rendez-vous : un samedi si demain est un vendredi, et la semaine le montre.
+            expect(va.locator(".calendrier .jour-heures")).to_have_count(6 if demain.weekday() == 4 else 5)
         except AssertionError:
             a.screenshot(path="/tmp/semaine-echec.png")
             print("ÉTAT AGENDA :", va.inner_text()[:1200], "\nSOUS-VUE :", a.locator("#sous-vue").is_visible(), "\nERREURS :", erreurs)
             raise
         va.get_by_role("group", name="Vue de l'agenda").get_by_role("button", name="Jour").click()
         libre = date.today() + timedelta(days=8)
-        while libre.weekday() >= 5:
+        while libre.weekday() >= 5 or ferie(libre):   # pas de tournée proposée un jour férié
             libre += timedelta(days=1)
         va.get_by_label("Aller à une autre date").fill(libre.isoformat())
         va.get_by_role("button", name="Préparer une tournée de prospection").click()

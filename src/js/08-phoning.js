@@ -55,10 +55,11 @@ function avanceeCampagne(c, s) {
   if (c.archivee) return "";
   if (c.objectif && s.rdv >= c.objectif) return "Objectif atteint" + (s.file ? ", et il reste " + pluriel(s.file, "prospect") + " dans la file." : ".");
   const auj = aujourdhui(), lancee = isoLocal(new Date(c.creeLe)), jours = joursOuvres(lancee > ajouterJours(auj, -20) ? lancee : ajouterJours(auj, -20), auj).slice(-10);
+  if (!s.tentatives) return s.file ? "Pas encore commencée : " + pluriel(s.file, "prospect attend", "prospects attendent") + "." : "";
   if (jours.length < 3) return "";
   let n = 0, rdv = 0;
   c.ids.forEach((id) => { const e = etat.etats[id]; if (e && e.appels) e.appels.forEach((a) => { if (a.campagne === c.id && !a.importe && a.le && isoLocal(new Date(a.le)) >= jours[0]) { n++; if (a.issue === "rdv") rdv++; } }); });
-  if (n < 10) return s.file ? "Presque aucun appel depuis deux semaines : " + pluriel(s.file, "prospect attend", "prospects attendent") + "." : "";
+  if (n < 10) return s.file ? "Presque aucun appel depuis " + (jours.length < 10 ? "son lancement" : "deux semaines") + " : " + pluriel(s.file, "prospect attend", "prospects attendent") + "." : "";
   // Un prospect prend en moyenne plusieurs appels : la file se vide moins vite que les appels ne s'enchaînent.
   const essais = Math.max(1, s.appeles ? s.tentatives / s.appeles : 1), joursFile = s.file * essais / (n / jours.length), avant = s.file ? "La file dure encore " + (joursFile < 1.5 ? "une journée" : joursFile > 60 ? "plus de deux mois" : "environ " + pluriel(Math.round(joursFile), "jour")) + "." : "La file est vide : ajoutez des prospects.";
   if (!c.objectif || !rdv) return avant;
@@ -76,12 +77,12 @@ function carteCampagne(c) {
   return h("article", { class: "campagne" + (c.archivee ? " terminee" : ""), "data-campagne": c.id },
     h("div", { class: "campagne-tete" }, h("div", null, h("h3", null, c.nom), h("p", { class: "aide" }, [partageActif() && partage.org.equipes.length ? nomEquipe(c.equipe) : "", c.appelants.length ? enListe(c.appelants) : "", (c.archivee ? "terminée, " : "") + "lancée le " + dateTexte(c.creeLe.slice(0, 10)).replace(/ \d{4}$/, "")].filter(Boolean).join(", "))),
       c.archivee ? null : h("button", { class: "btn btn-plein btn-petit", type: "button", "data-k": "appeler:" + c.id, disabled: !s.file || null, onclick: () => appelerCampagne(c) }, icone("telephone"), "Appeler")),
-    h("div", { class: "progres-segments", role: "img", "aria-label": fr(s.appeles + " appelés sur " + s.total + ", dont " + s.rdv + " RDV") },
+    h("div", { class: "progres-segments", role: "img", "aria-label": fr(pluriel(s.appeles, "appelé") + " sur " + s.total + ", dont " + s.rdv + " RDV") },
       seg(s.rdv, "--vert"), seg(s.joints - s.rdv, "--cyan"), seg(s.appeles - s.joints, "--orange")),
-    h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.appeles)), " appelés sur " + fmt.format(s.total)),
+    h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.appeles)), (s.appeles > 1 ? " appelés sur " : " appelé sur ") + fmt.format(s.total)),
       h("span", null, h("b", null, fmt.format(s.rdv)), " RDV" + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "")),
       h("span", null, h("b", null, fmt.format(s.file)), " dans la file"),
-      moi && !c.archivee && c.objectifAppels && c.appelants.includes(monNom()) ? h("span", null, "vous : ", h("b", null, fmt.format(moi.appels)), " appels aujourd'hui sur " + fmt.format(c.objectifAppels)) : null),
+      moi && !c.archivee && c.objectifAppels && c.appelants.includes(monNom()) ? h("span", null, "vous : ", h("b", null, fmt.format(moi.appels)), (moi.appels > 1 ? " appels" : " appel") + " aujourd'hui sur " + fmt.format(c.objectifAppels)) : null),
     h("div", { class: "campagne-pied" }, h("p", { class: "campagne-phrase" }, phrase), h("button", { class: "btn btn-petit btn-texte", type: "button", "data-k": "suivi:" + c.id, onclick: () => ouvrirCampagne(c) }, "Suivi détaillé")));
 }
 
@@ -200,11 +201,11 @@ function ouvrirCampagne(c) {
     ajouter(el, [
       h("div", { class: "entete-vue" }, h("h2", null, c.nom), h("p", { class: "aide" }, (c.archivee ? "Terminée. " : "") + (partageActif() && partage.org.equipes.length ? "Équipe : " + nomEquipe(c.equipe) + ". " : "") + "Lancée le " + dateTexte(c.creeLe.slice(0, 10)) + (c.creePar ? " par " + c.creePar : "") + ". " + ({ secteur: "Une zone par appelant.", equilibre: "Même part de bons prospects pour chacun.", partagee: "Une file partagée." }[c.facon] || "") + (c.description ? " " + c.description : ""))),
       h("div", { class: "anneaux-bloc" }, r.svg, h("div", { class: "kpi" },
-        h("div", null, h("b", null, h("i", { style: { background: "var(--bleu)" } }), fmt.format(s.appeles) + " sur " + fmt.format(s.total)), h("span", null, "appelés, " + pct(s.appeles, s.total))),
-        h("div", null, h("b", null, h("i", { style: { background: "var(--cyan)" } }), fmt.format(s.joints)), h("span", null, "joints, " + pct(s.joints, s.appeles) + " des appelés")),
-        h("div", null, h("b", null, h("i", { style: { background: "var(--vert)" } }), fmt.format(s.rdv) + (c.objectif ? " sur " + fmt.format(c.objectif) : "")), h("span", null, "rendez-vous, " + pct(s.rdv, s.joints) + " des joints")))),
-      h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.file)), " dans la file"), h("span", null, h("b", null, fmt.format(s.rappelsDus)), " rappels dus"),
-        h("span", null, h("b", null, s.appeles ? fmt1.format(s.tentatives / s.appeles) : "0"), " essai par appelé en moyenne"))
+        h("div", null, h("b", null, h("i", { style: { background: "var(--bleu)" } }), fmt.format(s.appeles) + " sur " + fmt.format(s.total)), h("span", null, s.appeles ? (s.appeles > 1 ? "appelés, " : "appelé, ") + pct(s.appeles, s.total) : "appelé")),
+        h("div", null, h("b", null, h("i", { style: { background: "var(--cyan)" } }), fmt.format(s.joints)), h("span", null, (s.joints > 1 ? "joints" : "joint") + (s.appeles ? ", " + pct(s.joints, s.appeles) + " des appelés" : ""))),
+        h("div", null, h("b", null, h("i", { style: { background: "var(--vert)" } }), fmt.format(s.rdv) + (c.objectif ? " sur " + fmt.format(c.objectif) : "")), h("span", null, "rendez-vous" + (s.joints ? ", " + pct(s.rdv, s.joints) + " des joints" : ""))))),
+      h("div", { class: "indic" }, h("span", null, h("b", null, fmt.format(s.file)), " dans la file"), h("span", null, h("b", null, fmt.format(s.rappelsDus)), s.rappelsDus > 1 ? " rappels dus" : " rappel dû"),
+        s.appeles ? h("span", null, h("b", null, fmt1.format(s.tentatives / s.appeles)), (s.tentatives >= 2 * s.appeles ? " essais" : " essai") + " par appelé en moyenne") : null)
     ]);
     // L'encadrement suit chaque appelant ; un appelant suit sa propre liste.
     const suivis = gereEquipe(c.equipe || null) ? c.appelants : c.appelants.filter((a) => normaliser(a) === normaliser(monNom()));
@@ -212,7 +213,7 @@ function ouvrirCampagne(c) {
       el.appendChild(h("div", { class: "bloc" }, h("h3", { class: "titre-section" }, estGerant() ? "Appelants" : "Votre liste"), h("div", { class: "groupe-liste" }, suivis.map((a) => {
         const x = statsCampagne(c, a), j = bilanDuJour(a);
         return h("div", { class: "ligne" }, h("span", { class: "avatar" + (partage.membres.some((m) => m.nom === a && enLigne(m)) ? " en-ligne" : "") }, initiale(a)),
-          h("span", { style: { display: "grid" } }, h("b", { style: { fontWeight: 600 } }, a), h("span", { class: "aide" }, fmt.format(x.file) + " dans la file, " + fmt.format(x.appeles) + " appelés, " + pluriel(x.rdv, "RDV", "RDV")),
+          h("span", { style: { display: "grid" } }, h("b", { style: { fontWeight: 600 } }, a), h("span", { class: "aide" }, fmt.format(x.file) + " dans la file, " + pluriel(x.appeles, "appelé") + ", " + pluriel(x.rdv, "RDV", "RDV")),
             h("span", { class: "aide" }, "Aujourd'hui : " + pluriel(j.appels, "appel") + (c.objectifAppels ? " sur " + fmt.format(c.objectifAppels) : "") + ", " + pluriel(j.rdv, "RDV", "RDV"))),
           h("span", { class: "fin" }, c.archivee ? null : h("button", { class: "btn btn-petit", type: "button", disabled: !x.file || null, onclick: () => modeAppels(fileAppels(c, a), { campagne: c, appelant: a }) }, icone("telephone"), "Appeler")));
       }))));

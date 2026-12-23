@@ -417,12 +417,117 @@ def main():
         m = verifier(de, au)
         print("Pilotage : %d appels le mois dernier, %d du %s au %s ; le ruban compte juste." % (n, m, de.strftime("%d/%m"), au.strftime("%d/%m")))
 
+        premiers_jours(nav, url, erreurs)
+
         assert not base.EXTERNES, base.EXTERNES[:5]
         assert not faux.refus_encadrement, faux.refus_encadrement
         graves = [e for e in erreurs if "Failed to load resource" not in e]
         assert not graves, graves[:5]
         nav.close()
     print("Gonyali : menu, fiche, agenda, affaires, messages, notifications et périodes OK.")
+
+
+def premiers_jours(nav, url, erreurs):
+    """Un espace où personne n'a encore appelé : les pages disent ce qui manque, sans taux inventé ni « 0 % » de rien."""
+    faux = eq.FauxSupabase()
+    mail, mdp, membres = demo.remplir(faux)
+    auj = AUJ.isoformat()
+    ancien = min((k for k in faux.objets if k[1] == "appel"), key=lambda k: faux.objets[k]["donnees"]["le"])
+    le_plus_vieux = faux.objets[ancien]
+    for cle, x in list(faux.objets.items()):
+        d = x["donnees"]
+        if cle[1] in ("appel", "etat", "objectif", "territoire", "vue") or (cle[1] == "rdv" and (d["date"] < auj or d["statut"] != "prevu" or d["type"] != "rdv")):
+            del faux.objets[cle]
+    # Un commercial a deux rendez-vous tard ce soir : la carte noire montre le premier, la liste l'autre.
+    c = Compte(faux)
+    hugo = next(k for k, v in c.tous("commercial").items() if v["nom"] == "Hugo")
+    siens = [r for r in c.tous("rdv").values() if r["commercial"] == hugo]
+    assert len(siens) >= 2, siens
+    for r, (jour, heure) in zip(siens, [(auj, "22:30"), (auj, "23:30")] + [((AUJ + dt.timedelta(days=7)).isoformat(), "10:00")] * len(siens)):
+        r.update(date=jour, heure=heure, duree=60)
+    propre = lambda t: t.replace("\u00a0", " ").replace("\u202f", " ")  # noqa: E731
+    faute = re.compile(r"(?<![\d,.] )(?<![\d,.])0 (?:appels|appelés|joints|rappels|affaires|ventes|relances|prospects|devis et)\b|(?<![\d,.])0 %|NaN|undefined")
+
+    def lire(page, ou):
+        texte = propre(page.locator("#v-" + ou).inner_text()) + " " + propre(page.locator("#sous-titre-espace").inner_text() if page.locator("#sous-titre-espace").is_visible() else "")
+        assert not faute.search(texte), (ou, faute.search(texte).group(0), texte[:400])
+        return texte
+    a = ouvrir(nav, faux, url, mail, mdp, erreurs, "Serhat, premiers jours", **BUREAU)
+    va = a.locator("#v-aujourdhui")
+    # Les premiers gestes, dans l'ordre, à la place d'un « tout est à jour » : la plus grande file, puis l'objectif.
+    pas = va.locator(".ma-journee .etape-jour")
+    campagne = pas.filter(has_text="Commencer la campagne")
+    expect(campagne).to_be_visible(timeout=15000)
+    assert nombre(campagne.locator(".nombre").inner_text()) == max(len(x["ids"]) for x in c.tous("campagne").values()), campagne.inner_text()
+    expect(pas.filter(has_text="Fixer l’objectif du mois")).to_be_visible()
+    expect(pas.filter(has_text="Inviter ceux qui appellent")).to_have_count(0)   # trois téléprospecteurs sont déjà là
+    assert va.locator('[data-constat="dormante"], [data-constat="arret"]').count() == 0, "des reproches avant le premier appel"
+    lire(a, "aujourdhui")
+    a.locator("#o-phoning").click()
+    expect(a.locator("#v-phoning .campagne").first).to_contain_text("Pas encore commencée")
+    assert "Aucun appel aujourd" in lire(a, "phoning")
+    a.locator("#o-pilotage").click()
+    vpi = a.locator("#v-pilotage")
+    taux = vpi.locator(".tuiles .tuile", has=a.locator("span", has_text="Taux de réponse"))
+    expect(taux).to_contain_text("aucun appel sur la période")
+    pris = [r for r in c.tous("rdv").values() if r["source"] in ("phoning", "manuel") and local(r["creeLe"]).date() > AUJ - dt.timedelta(days=30)]
+    etapes = vpi.locator("#bloc-entonnoir .ruban-tete b")
+    expect(etapes).to_have_text(["0", "0", str(len(pris)), "0", "0"])
+    expect(vpi.locator("#bloc-entonnoir")).to_contain_text("%d encore à venir" % len(pris))
+    assert vpi.locator("#bloc-entonnoir .graphique").count() == 0, "un ruban sans aucun appel"
+    lire(a, "pilotage")
+    a.locator("#o-agenda").click()
+    a.locator("#s-agenda").get_by_role("button", name="Affaires").click()
+    expect(a.locator("#v-agenda .tuiles")).to_contain_text("aucune affaire")
+    lire(a, "agenda")
+    a.context.close()
+    # Qui appelle lit son objectif du jour ; qui visite, son prochain rendez-vous puis les autres, jamais deux fois le même.
+    i = ouvrir(nav, faux, url, membres["Inès"]["mail"], mdp, erreurs, "Inès, premiers jours", **BUREAU)
+    vises = max(x.get("objectifAppels") or 0 for x in c.tous("campagne").values() if "Inès" in x["appelants"])
+    expect(i.locator("#v-aujourdhui .instant")).to_contain_text("%d appels à passer aujourd" % vises)
+    lire(i, "aujourdhui")
+    i.context.close()
+    h = ouvrir(nav, faux, url, membres["Hugo"]["mail"], mdp, erreurs, "Hugo, premiers jours", **BUREAU)
+    vh = h.locator("#v-aujourdhui")
+    expect(vh.locator(".instant .instant-chiffre")).to_have_text("22 h 30")
+    autres = vh.locator(".grille-jour > .large .bloc", has=h.locator(".rdv-jour"))
+    expect(autres.locator(".titre-bloc")).to_have_text("1 autre rendez-vous aujourd’hui")
+    expect(autres.locator(".heure-rdv")).to_have_text(["23 h 30"])
+    lire(h, "aujourdhui")
+    h.context.close()
+    # Un appel ancien, puis plus rien : une seule phrase le dit, avec le nombre qui attend, pas une par agence.
+    faux.objets[ancien] = le_plus_vieux
+    assert dt.datetime.now().astimezone() - local(le_plus_vieux["donnees"]["le"]) > dt.timedelta(days=15), le_plus_vieux["donnees"]["le"]
+    a = ouvrir(nav, faux, url, mail, mdp, erreurs, "Serhat, appels arrêtés", **BUREAU)
+    va = a.locator("#v-aujourdhui")
+    arret = va.locator('[data-constat="arret"]')
+    expect(arret).to_contain_text("Aucun appel depuis deux semaines", timeout=15000)
+    attendent = sum(1 for k, x in c.tous("prospect").items() if x.get("tel") and k != le_plus_vieux["donnees"]["prospect"])
+    assert nombre(re.search(r"([\d ]+) prospects avec téléphone", propre(arret.inner_text())).group(1)) == attendent, (arret.inner_text(), attendent)
+    assert va.locator('[data-constat="dormante"]').count() == 0, "une phrase par agence alors que personne n'appelle"
+    expect(va.locator(".etape-jour", has_text="Commencer la campagne")).to_have_count(0)
+    a.context.close()
+    # Personne pour appeler : l'invitation s'ouvre sur le lien, même au téléphone, et le dialogue suivant s'ouvre en haut.
+    del faux.objets[ancien]
+    for nom in ("Inès", "Nathan", "Lina"):
+        del faux.membres[(faux.demo["espace"], membres[nom]["uid"])]
+    t = ouvrir(nav, faux, url, mail, mdp, erreurs, "Serhat, au téléphone", **eq.nav_devices["iPhone 13"])
+    base.deplier(t, True)
+    t.locator("#v-aujourdhui .etape-jour", has_text="Inviter ceux qui appellent").click()
+    dlg = t.locator("#dialogue")
+    lien = dlg.get_by_role("button", name="Copier le lien d’invitation")
+    expect(lien).to_be_focused()
+    boite, haut = lien.bounding_box(), t.viewport_size["height"]
+    assert 0 < boite["y"] < haut - 40, (boite, haut)
+    assert dlg.evaluate("(d) => d.scrollTop") > 0
+    t.keyboard.press("Escape")
+    expect(dlg).to_be_hidden()
+    t.locator("#v-aujourdhui .etape-jour", has_text="Fixer l’objectif du mois").click()
+    expect(dlg.get_by_role("heading", name=re.compile("^Objectifs"))).to_be_visible()
+    assert dlg.evaluate("(d) => d.scrollTop") == 0, "le dialogue s'ouvre au milieu"
+    t.context.close()
+    assert not faux.refus_encadrement, faux.refus_encadrement
+    print("Premiers jours : les premiers gestes au lieu de zéros, aucun taux inventé, une seule phrase quand les appels s'arrêtent.")
 
 
 def membres_equipes(faux):

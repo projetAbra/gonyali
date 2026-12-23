@@ -307,6 +307,7 @@ function dialogue(titre, corps, boutons) {
           fermer(b.valeur);
         } }, b.texte)))]);
     v.hidden = false; d.hidden = false;
+    d.scrollTop = 0;   // le dialogue d'avant a pu être défilé
     v.onclick = () => { if (!occupe) fermer(null); };
     anim.entree(v);
     anim.entree(d, { echelle: .97 });

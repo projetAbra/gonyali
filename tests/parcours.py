@@ -232,6 +232,7 @@ def parcours(page, url, suffixe, mobile):
     dlg.get_by_role("button", name=re.compile(r"^Inès")).click()
     appels = page.locator("#appels")
     expect(appels).to_be_visible()
+    expect(dlg).to_be_hidden()   # tant que le choix se referme, le clavier lui appartient
     expect(appels).to_contain_text(re.compile(r"Appel 1 sur \d+"))
     n_ines = int(re.search(r"Appel 1 sur (\d+)", appels.inner_text()).group(1))
     assert n_ines >= 3, n_ines

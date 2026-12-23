@@ -105,6 +105,7 @@ const SOUS_TITRES = {
   phoning: () => {
     const q = perimetreActuel(), auj = aujourdhui(), tous = tousLesAppels((a) => !a.importe && a.le && isoLocal(new Date(a.le)) === auj && appelDuPerimetre(a, q)), seul = partageActif() && !estGerant();
     const miens = seul ? tous.filter((a) => a.uid === monId()) : [], moi = seul && (miens.length > 0 || monPoste() === "teleprospecteur"), l = moi ? miens : tous;
+    if (!l.length) return seul && !moi ? "Aucun appel de l'équipe aujourd'hui" : "Aucun appel aujourd'hui" + (!seul && partageActif() && !q.tout && q.cle !== "moi" ? " dans ce périmètre" : "");
     return pluriel(l.length, "appel") + " aujourd'hui, " + pluriel(l.filter((a) => a.issue === "rdv").length, "rendez-vous", "rendez-vous") + (moi ? "" : seul ? ", toute l'équipe" : partageActif() && !q.tout && q.cle !== "moi" ? " dans ce périmètre" : "");
   },
   agenda: () => {

@@ -106,8 +106,13 @@ function phraseJours(x, y, jours) {
   if (!x.appels.length) return "Aucun appel sur la période.";
   const debut = fmt1.format(n) + " appels et " + fmt1.format(x.pris.length / ouvres) + " rendez-vous par jour ouvré";
   if (!y || !y.appels.length) return debut + ".";
-  const v = (x.appels.length - y.appels.length) / y.appels.length;
-  return debut + (Math.abs(v) < .04 ? ", au même rythme que la période d'avant." : ", " + fmtPct.format(Math.abs(v)) + (v > 0 ? " d'appels de plus" : " d'appels de moins") + " que la période d'avant.");
+  // Les rendez-vous n'entrent dans la phrase que si l'écart dépasse ce que le hasard donne ; appels et rendez-vous peuvent diverger.
+  const v = (x.appels.length - y.appels.length) / y.appels.length, stable = Math.abs(v) < .04, r = x.pris.length, s = y.pris.length;
+  const w = s && Math.abs(r - s) / Math.sqrt(r + s) >= seuilNet(1) ? (r - s) / s : 0, part = (k) => fmtPct.format(Math.abs(k));
+  if (!w) return debut + (stable ? ", au même rythme que la période d'avant." : ", " + part(v) + (v > 0 ? " d'appels de plus" : " d'appels de moins") + " que la période d'avant.");
+  const rdvs = r ? part(w) + " de rendez-vous en " + (w > 0 ? "plus" : "moins") : "aucun rendez-vous, contre " + fmt.format(s);
+  if (stable) return debut + ". Autant d'appels que la période d'avant, mais " + rdvs + ".";
+  return debut + ". Face à la période d'avant : " + part(v) + " d'appels en " + (v > 0 ? "plus" : "moins") + (v * w < 0 ? ", mais " : " et ") + rdvs + ".";
 }
 // Le jour par jour : deux rangées, le même axe. Au-delà de trois mois, semaine par semaine.
 function serieJours(x) {
@@ -128,7 +133,7 @@ function groupesDe(a, critere) {
   return ORDRE_CRITERE[critere] ? l.sort((x, y) => ORDRE_CRITERE[critere].indexOf(x.cle) - ORDRE_CRITERE[critere].indexOf(y.cle)) : l.sort((x, y) => y.r / y.n - x.r / x.n);
 }
 function phraseGroupes(a, critere) {
-  if (a.base.r < 5) return "Encore quelques rendez-vous, et Gonyali dira ce qui marche le mieux.";
+  if (a.base.r < 5) return "Il faut au moins cinq rendez-vous pris au téléphone pour comparer les métiers, les heures et les essais.";
   // Le groupe dont l'écart à la moyenne est le plus sûr, pas celui qui a la plus grande barre avec dix appels.
   const l = groupesDe(a, critere).filter((g) => g.n >= 25).map((g) => Object.assign(g, { v: ecartNet(g.r, g.n, a.base.r - g.r, a.base.n - g.n) })).sort((x, y) => y.v - x.v), haut = l[0], bas = l[l.length - 1], seuil = seuilNet(l.length);
   const nom = (g) => (critere === "heure" ? "À " + g.nom : g.nom);
@@ -146,7 +151,7 @@ function blocMarche(x) {
     h("p", { class: "legende-graphique" }, h("i", { class: "trait-repere" }), "Moyenne : " + fmt1.format(moy) + " rendez-vous pour 100 appels." + (assez.some((g) => g.n < 25) ? " En clair : moins de 25 appels, à lire avec prudence." : "")),
     tableauDe("Rendez-vous pour 100 appels", [CRITERES_PILOTAGE.find((c) => c[0] === k)[1], "Appels", "Rendez-vous", "Pour 100 appels"], l.map((g) => [g.nom, fmt.format(g.n), fmt.format(g.r), fmt1.format(100 * g.r / g.n)]))]
     : h("p", { class: "aide" }, "Pas encore assez d'appels sur cette période pour comparer.");
-  return blocPilotage("bloc-marche", "Ce qui marche", phraseGroupes(a, k), [choix, contenu]);
+  return blocPilotage("bloc-marche", "Ce qui marche", phraseGroupes(a, k), a.base.n < 8 ? null : [choix, contenu]);
 }
 function blocSemaine(x) {
   const a = analyserAppels(appelsAAnalyser((c) => (!x.d.iso || c.le >= x.d.iso) && (!x.q || x.q.appel(c)))), cases = {}, cr = meilleurCreneau(a, "");
@@ -175,13 +180,17 @@ function etapesEntonnoir(x) {
   const tenus = x.faits.filter((r) => r.creeLe).map((r) => jours(r.creeLe, r.date + "T" + (r.heure || "09:00") + ":00")).filter((v) => v >= 0);
   const vendus = x.ventes.filter((r) => r.resultatLe).map((r) => jours(r.date + "T" + (r.heure || "09:00") + ":00", r.resultatLe)).filter((v) => v >= 0);
   const delai = (l, court) => (l.length >= 3 ? dureeJours(mediane(l)) + (court || "") : "");
+  const auj = aujourdhui(), avenir = x.pris.filter((r) => r.statut === "prevu" && r.date >= auj).length;   // pas encore passés : ni gagnés, ni perdus
   return [{ t: "Entreprises appelées", c: "Appelées", n: vues.size, d: vues.size ? fmt1.format(x.appels.length / vues.size) + " appel" + (x.appels.length / vues.size >= 2 ? "s" : "") + " chacune" : "" }, { t: "Jointes", c: "Jointes", n: jointes, d: jointes ? "une réponse sur " + fmt1.format(x.appels.length / Math.max(1, x.joints)) + " appels" : "" },
-    { t: "Rendez-vous pris", c: "RDV pris", n: x.pris.length, d: delai(pris, " le premier appel") }, { t: "Rendez-vous tenus", c: "RDV tenus", n: x.faits.length, d: delai(tenus, " la prise") }, { t: "Ventes", c: "Ventes", n: x.ventes.length, d: delai(vendus, " le rendez-vous") }];
+    { t: "Rendez-vous pris", c: "RDV pris", n: x.pris.length, d: delai(pris, " le premier appel") }, { t: "Rendez-vous tenus", c: "RDV tenus", n: x.faits.length, d: delai(tenus, " la prise") || (avenir ? fmt.format(avenir) + " encore à venir" : ""), avenir, rien: avenir >= x.pris.length }, { t: "Ventes", c: "Ventes", n: x.ventes.length, d: delai(vendus, " le rendez-vous") }];
 }
 function blocEntonnoir(x) {
   const l = etapesEntonnoir(x), max = Math.max(1, ...l.map((e) => e.n));
   const phrase = x.ventes.length && l[0].n ? "Une vente demande " + fmt.format(Math.round(l[0].n / x.ventes.length)) + " entreprises appelées et " + fmt1.format(x.pris.length / x.ventes.length) + " rendez-vous pris."
     : x.pris.length && l[0].n ? "Un rendez-vous demande " + fmt1.format(l[0].n / x.pris.length) + " entreprises appelées." : "";
+  // Sans appel, un ruban ne dirait rien de juste : les comptes suffisent.
+  const tete = h("div", { class: "ruban-tete" }, l.map((e) => h("div", null, h("span", { class: "long" }, e.t), h("span", { class: "court" }, e.c), h("b", null, fmt.format(e.n)), e.d ? h("small", null, icone("horloge"), e.d) : null)));
+  if (!l[0].n) return blocPilotage("bloc-entonnoir", "Du premier appel à la vente", "Le ruban se dessine dès les premiers appels notés sur la période.", tete);
   const texte = l.map((e, i) => e.t + " : " + fmt.format(e.n) + (i && l[i - 1].n && e.n <= l[i - 1].n ? " (" + pct(e.n / l[i - 1].n) + " de l'étape d'avant)" : "")).join(" ; ") + ".";
   const ruban = graphique(128, (W, H) => {
     const N = l.length, pas = W / N, X = (i) => pas * (i + .5), h_ = (i) => Math.max(l[i].n ? 3 : 1, (H - 12) * l[i].n / max), C = H / 2;
@@ -190,16 +199,16 @@ function blocEntonnoir(x) {
     const svg = s_("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": fr(texte) });
     svg.appendChild(s_("path", { d: bord(-1) + bord(1) + "Z", class: "gr-ruban" }));
     l.forEach((e, i) => {
-      if (!i || !l[i - 1].n || e.n > l[i - 1].n) return;
+      if (!i || !l[i - 1].n || e.n > l[i - 1].n || e.rien) return;
       const part = e.n / l[i - 1].n, cx = pas * i, R = Math.min(23, pas * .3), P = 2 * Math.PI * (R - 3.5);
       const g = s_("g", { transform: "translate(" + cx + " " + C + ")" }, s_("circle", { r: R, class: "gr-rond" }), s_("circle", { r: R - 3.5, class: "gr-piste" }), s_("circle", { r: R - 3.5, class: "gr-part", "stroke-dasharray": P * part + " " + P, transform: "rotate(-90)" }), s_("text", { y: 4, class: "gr-texte fort", "text-anchor": "middle" }, pct(part)));
-      g.addEventListener("mousemove", (ev) => bulle.montrer(ev.clientX, ev.clientY, l[i - 1].t + ", puis " + e.t.toLowerCase(), [[fmt.format(e.n), "sur " + fmt.format(l[i - 1].n)], [pct(part), "passent à l'étape d'après"]]));
+      g.addEventListener("mousemove", (ev) => bulle.montrer(ev.clientX, ev.clientY, l[i - 1].t + ", puis " + e.t.toLowerCase(), [[fmt.format(e.n), "sur " + fmt.format(l[i - 1].n)], [pct(part), "passent à l'étape d'après"]].concat(e.avenir ? [[fmt.format(e.avenir), "encore à venir"]] : [])));
       g.addEventListener("mouseleave", () => bulle.cacher());
       svg.appendChild(g);
     });
     return svg;
   });
-  return blocPilotage("bloc-entonnoir", "Du premier appel à la vente", phrase, [h("div", { class: "ruban-tete" }, l.map((e) => h("div", null, h("span", { class: "long" }, e.t), h("span", { class: "court" }, e.c), h("b", null, fmt.format(e.n)), e.d ? h("small", null, icone("horloge"), e.d) : null))), ruban]);
+  return blocPilotage("bloc-entonnoir", "Du premier appel à la vente", phrase, [tete, ruban]);
 }
 function blocAppelants(x, jours) {
   if (!x.appelants.length || pilotageUi.qui) return null;
@@ -224,16 +233,16 @@ function blocCommerciaux(x) {
   return blocPilotage("bloc-commerciaux", x.perso ? "Vos rendez-vous" : "Commerciaux", phrase, h("div", { class: "defile-x" }, h("table", { class: "tableau" },
     h("thead", null, h("tr", null, h("th", { scope: "col" }, "Commercial"), h("th", { scope: "col" }, "RDV reçus"), h("th", { scope: "col" }, "À venir"), h("th", { scope: "col" }, "Faits"), h("th", { scope: "col" }, "Ventes"), h("th", { scope: "col" }, "Chiffre"))),
     h("tbody", null, x.commerciaux.map((c) => h("tr", null, h("th", { scope: "row" }, c.c.nom), h("td", null, fmt.format(c.pris)), h("td", null, fmt.format(c.avenir)), h("td", null, fmt.format(c.faits)),
-      h("td", null, fmt.format(c.ventes) + (c.faits ? " (" + partDe(c.ventes, c.faits) + ")" : "")), h("td", null, c.ca ? fmtEuros.format(c.ca) : "")))))));
+      h("td", null, fmt.format(c.ventes) + (c.ventes && c.faits ? " (" + partDe(c.ventes, c.faits) + ")" : "")), h("td", null, c.ca ? fmtEuros.format(c.ca) : "")))))));
 }
 // La période face à celle d'avant : quatre mesures, l'écart, et la tendance des douze dernières semaines ou des derniers jours.
 function blocChiffres(x, y, serie) {
   const tuile = (n, titre, sous, e, valeurs) => h("div", { class: "tuile" }, h("span", null, titre), h("b", null, n), h("div", { class: "tuile-pied" }, sous ? h("small", null, sous) : null, e),
-    valeurs && valeurs.length > 4 ? tendance(valeurs.slice(-24), { largeur: 160, hauteur: 26, plein: true, texte: titre + " par jour" }) : null);
+    valeurs && valeurs.length > 4 && valeurs.some(Boolean) ? tendance(valeurs.slice(-24), { largeur: 160, hauteur: 26, plein: true, texte: titre + " par jour" }) : null);
   const taux = x.appels.length ? x.joints / x.appels.length : 0, tauxY = y && y.appels.length ? y.joints / y.appels.length : null;
   return h("div", { class: "tuiles" },
     tuile(fmt.format(x.appels.length), "Appels", x.appels.length ? pluriel(x.joints, "joint") : "", ecart(x.appels.length, y && y.appels.length), serie.appels),
-    tuile(partDe(x.joints, x.appels.length), "Taux de réponse", x.appels.length ? "des appels aboutissent" : "", y && tauxY !== null ? ecart(taux, tauxY, { points: true, z: ecartNet(x.joints, x.appels.length, y.joints, y.appels.length) }) : null),
+    tuile(x.appels.length ? partDe(x.joints, x.appels.length) : "…", "Taux de réponse", x.appels.length ? "des appels aboutissent" : "aucun appel sur la période", y && tauxY !== null ? ecart(taux, tauxY, { points: true, z: ecartNet(x.joints, x.appels.length, y.joints, y.appels.length) }) : null),
     tuile(fmt.format(x.pris.length), "Rendez-vous pris", x.appels.length ? fmt1.format(100 * x.appels.filter((a) => a.issue === "rdv").length / x.appels.length) + " pour 100 appels" : "", ecart(x.pris.length, y && y.pris.length), serie.rdvs),
     tuile(fmt.format(x.ventes.length), "Ventes", x.ca ? fmtEuros.format(x.ca) : x.faits.length ? partDe(x.ventes.length, x.faits.length) + " des rendez-vous faits" : "", ecart(x.ventes.length, y && y.ventes.length)));
 }
@@ -264,9 +273,9 @@ function rendrePilotage() {
   const objectif = qui ? 0 : objectifDuPerimetre(q, mois), pr = projeterMois(joursPris, objectif);
   const leMois = h("section", { class: "instant carte-mois", "aria-label": "Le mois" }, h("h3", null, "Rendez-vous pris en " + nomMois(mois) + (x.perso ? "" : x.nomPerimetre ? ", " + x.nomPerimetre : "")),
     h("div", { class: "instant-mois" }, h("p", { class: "instant-chiffre" }, fmt.format(pr.fait)), objectif ? h("p", { class: "sur" }, "sur " + fmt.format(objectif) + " visés") : null),
-    graphMois(pr, { hauteur: 150 }), h("p", { class: "instant-phrase" }, phraseProjection(pr)),
+    pr.fait || objectif ? graphMois(pr, { hauteur: 150 }) : null, h("p", { class: "instant-phrase" }, phraseProjection(pr)),
     !qui && peutReglerObjectifs() ? h("div", { class: "actions" }, h("button", { class: "btn btn-petit", type: "button", onclick: ouvrirObjectifs }, objectif ? "Objectifs du mois" : "Fixer un objectif")) : null);
-  const detail = pilotageUi.periode === "jour" ? null : blocPilotage("bloc-jours", "Jour par jour", phraseJours(x, y, serie.jours), [
+  const detail = pilotageUi.periode === "jour" ? null : blocPilotage("bloc-jours", "Jour par jour", phraseJours(x, y, serie.jours), !x.appels.length && !x.pris.length ? null : [
     graphJours(serie.jours, [{ nom: "Appels", valeurs: serie.appels, couleur: "var(--serie-1)" }, { nom: "Rendez-vous pris", valeurs: serie.rdvs, couleur: "var(--serie-2)" }], { hauteurRangee: 108 }),
     tableauDe("Jour par jour", ["Jour", "Appels", "Rendez-vous pris"], serie.jours.map((d, i) => [majuscule(jourTexte(d)), fmt.format(serie.appels[i]), fmt.format(serie.rdvs[i])]).reverse())]);
   const qualite = blocQualiteRdv(x.pris), objections = blocStatsObjections(x.appels, "Objections entendues");
@@ -285,7 +294,7 @@ function blocCampagnesPilotage(q) {
   return blocPilotage("bloc-campagnes", "Campagnes en cours", "", h("div", { class: "groupe-liste" }, actives.map((c) => {
     const s = statsCampagne(c), phrase = avanceeCampagne(c, s);
     return h("button", { class: "ligne", type: "button", onclick: () => ouvrirCampagne(c) },
-      h("span", { class: "personne-texte" }, h("b", null, c.nom), h("small", null, fmt.format(s.appeles) + " appelés sur " + fmt.format(s.total) + ", " + pluriel(s.rdv, "RDV", "RDV") + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "") + ". " + phrase)),
+      h("span", { class: "personne-texte" }, h("b", null, c.nom), h("small", null, pluriel(s.appeles, "appelé") + " sur " + fmt.format(s.total) + ", " + pluriel(s.rdv, "RDV", "RDV") + (c.objectif ? " sur " + fmt.format(c.objectif) + " visés" : "") + ". " + phrase)),
       h("span", { class: "fin" }, icone("chevron")));
   })));
 }

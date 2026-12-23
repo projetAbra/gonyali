@@ -126,7 +126,7 @@ function graphJours(jours, rangees, o) {
     const bande = s_("rect", { y: 0, height: rangees.length * H1, width: pas, class: "gr-bande", visibility: "hidden" });
     svg.appendChild(bande);
     rangees.forEach((r, k) => {
-      const y0 = k * H1, haut = y0 + 26, base = y0 + H1 - 8, max = Math.max(1, ...r.valeurs), grads = graduations(max, 2), M = grads[grads.length - 1], Y = (v) => base - (base - haut) * v / M;
+      const y0 = k * H1, haut = y0 + 26, base = y0 + H1 - 8, max = Math.max(1, ...r.valeurs), grads = graduations(max, 2).filter((v) => v % 1 === 0), M = grads[grads.length - 1], Y = (v) => base - (base - haut) * v / M;
       svg.appendChild(s_("text", { x: g, y: y0 + 13, class: "gr-texte fort" }, r.nom));
       grads.forEach((v) => { svg.appendChild(s_("line", { x1: g, x2: W, y1: Y(v), y2: Y(v), class: v ? "gr-grille" : "gr-axe" })); svg.appendChild(s_("text", { x: g - 6, y: Y(v) + 4, class: "gr-texte", "text-anchor": "end" }, fmt.format(v))); });
       r.valeurs.forEach((v, i) => { if (v > 0) svg.appendChild(s_("path", { d: colonne(X(i), Y(v), larg, base - Y(v)), style: "fill: " + r.couleur })); });

@@ -387,8 +387,11 @@ function constater(q, a, o) {
       const file = fileAppels(c).length, parJour = recents.filter((x) => x.a.campagne === c.id).length / Math.max(1, joursOuvres(ajouterJours(auj, -13), auj).length);
       if (parJour >= 4 && file < parJour * 2) l.push({ cle: "epuisee", ton: "alerte", poids: 85, c, file, parJour });
     });
-    // 6. Une agence qui a des prospects à appeler et n'appelle plus.
-    if (partageActif() && (q.tout || (q.equipes && q.equipes.size > 1))) {
+    // 6. Plus personne n'appelle : une seule phrase, plutôt qu'une par agence. Avant le tout premier appel, la page du jour dit par où commencer.
+    const attendent = recents.length || !appelsAAnalyser(dansQ).length ? 0 : prospectsQ.filter(jamais).length;
+    if (attendent >= 20) l.push({ cle: "arret", ton: "info", poids: 58, n: attendent });
+    // 7. Une agence qui a des prospects à appeler et n'appelle plus, quand les autres appellent.
+    if (recents.length && partageActif() && (q.tout || (q.equipes && q.equipes.size > 1))) {
       partage.org.equipes.filter((e) => (q.tout || q.equipes.has(e.id)) && gereEquipe(e.id)).forEach((e) => {
         const cle = { cle: "e:" + e.id, nom: e.nom, equipes: new Set([e.id]), membres: new Set(partage.membres.filter((m) => m.equipe === e.id).map((m) => m.id)), tout: false };
         const aAppeler = etat.prospects.filter((p) => !exclu(p) && jamais(p) && prospectDeLEquipe(p, e)).length;

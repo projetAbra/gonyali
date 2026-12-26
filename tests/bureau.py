@@ -171,6 +171,10 @@ def main():
 
         def de_la_semaine(lundi):
             return [r for r in c.tous("rdv").values() if r["statut"] != "annule" and lundi.isoformat() <= r["date"] <= (lundi + dt.timedelta(days=6)).isoformat()]
+        # L'agenda s'ouvre sur le prochain rendez-vous : un vendredi ou un jour férié, c'est déjà la semaine d'après.
+        cette = va.get_by_role("button", name="Cette semaine")
+        if cette.count() and cette.is_visible():
+            cette.click()
         expect(va.locator(".calendrier .bloc-heure")).to_have_count(len(de_la_semaine(SEMAINE)))
         va.get_by_role("button", name="Semaine suivante").click()
         lundi = SEMAINE + dt.timedelta(days=7)

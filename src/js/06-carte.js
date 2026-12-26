@@ -57,7 +57,8 @@ const carte = {
       if (p.lat === null) continue;
       const mk = L.circleMarker([p.lat, p.lon], Object.assign(this.style(p), { bubblingMouseEvents: false }));
       mk.on("click", () => { ouvrirFiche(p); this.signaler(p); });
-      if (!TACTILE) mk.bindTooltip(fr(nomAffiche(p)), { direction: "top", offset: [0, -6], opacity: 1 });
+      // Toujours un élément, jamais une chaîne : Leaflet lirait un nom d'entreprise comme du HTML.
+      if (!TACTILE) mk.bindTooltip(() => h("span", null, nomAffiche(p)), { direction: "top", offset: [0, -6], opacity: 1 });
       this.points.set(p.id, mk);
     }
   },
@@ -319,7 +320,7 @@ const carte = {
       const coul = this.palette[i % this.palette.length];
       const poly = L.polygon(enveloppe(pts), { renderer: this.svg, color: coul, weight: 2, fillColor: coul, fillOpacity: .08, interactive: false });
       g.addLayer(poly);
-      g.addLayer(L.tooltip({ permanent: true, direction: "center", className: "" }).setLatLng(poly.getBounds().getCenter()).setContent(fr(gr.nom)));
+      g.addLayer(L.tooltip({ permanent: true, direction: "center", className: "" }).setLatLng(poly.getBounds().getCenter()).setContent(h("span", null, gr.nom)));
     });
     this.secteursCouche = g.addTo(this.map);
     g.eachLayer((c) => { if (c._path) chemins.push(c._path); });

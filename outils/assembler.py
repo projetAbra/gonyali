@@ -6,6 +6,7 @@ src/vendor/ (Leaflet, GSAP et ses extensions, la passerelle shotcraft, les polic
 Usage : python3 outils/assembler.py   (depuis la racine du dépôt)
 """
 import base64
+import hashlib
 import pathlib
 import re
 import sys
@@ -39,6 +40,21 @@ def script(texte):
     return re.sub(r"</(script)", r"<\\/\1", texte, flags=re.I)
 
 
+# Ce que la page a le droit de charger et d'exécuter : ses propres scripts, reconnus à leur empreinte, et trois services.
+# Un nom d'entreprise ou un message qui contiendrait du code ne peut donc rien lancer, même si une protection manquait ailleurs.
+SERVICES = "https://data.geopf.fr https://recherche-entreprises.api.gouv.fr https://qgpqykgwaonlstkegmly.supabase.co wss://qgpqykgwaonlstkegmly.supabase.co"
+
+
+def regles_chargement(page):
+    scripts = re.findall(r"<script>(.*?)</script>", page, flags=re.S)
+    empreintes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(t.encode("utf-8")).digest()).decode("ascii") for t in scripts)
+    if len(scripts) != len(re.findall(r"<script\b", page)):
+        sys.exit("Un script de la page n'a pas d'empreinte.")
+    return "; ".join([
+        "default-src 'none'", "script-src " + empreintes, "worker-src 'self' blob:", "style-src 'unsafe-inline'", "font-src data:",
+        "img-src 'self' data: blob: https://data.geopf.fr", "connect-src 'self' " + SERVICES, "manifest-src 'self'", "base-uri 'none'", "form-action 'none'"])
+
+
 def main():
     page = (SRC / "page.html").read_text(encoding="utf-8")
     # Inter, police variable (graisse et taille optique), alphabet latin : de quoi écrire le français.
@@ -63,6 +79,7 @@ def main():
         if cle not in page:
             sys.exit("Repère absent de la page : " + cle)
         page = page.replace(cle, valeur)
+    page = page.replace("{{REGLES_CHARGEMENT}}", regles_chargement(page))
     restes = re.findall(r"\{\{[A-Z_]+\}\}", page)
     if restes:
         sys.exit("Repères non remplacés : " + ", ".join(restes))

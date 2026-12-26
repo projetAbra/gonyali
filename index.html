@@ -2,6 +2,7 @@
 <html lang="fr" data-theme="auto">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ykFGVciPK8a8nuz57rwdTZjRKraXbNf+GNpc2u1xUVk=' 'sha256-vWNEtFmOTbH95p5/tas7v8nxUelTsiBwy24u3tb5qnw=' 'sha256-nAg0FJK97HxCV7xK6miBMIrxMgFR5C6KhVD3ynY6zUg=' 'sha256-PC3jSUhPn2sZ3TvN76qmsbnTFBT83IvcVXB9a+Lobus='; worker-src 'self' blob:; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob: https://data.geopf.fr; connect-src 'self' https://data.geopf.fr https://recherche-entreprises.api.gouv.fr https://qgpqykgwaonlstkegmly.supabase.co wss://qgpqykgwaonlstkegmly.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Gonyali by Serhat</title>
 <meta name="description" content="Gonyali by Serhat, pensé et conçu par Serhat ERKUL : vos campagnes de phoning et vos tournées organisées autour des rendez-vous à venir, sur une carte de vos prospects.">
@@ -7230,7 +7231,8 @@ const carte = {
       if (p.lat === null) continue;
       const mk = L.circleMarker([p.lat, p.lon], Object.assign(this.style(p), { bubblingMouseEvents: false }));
       mk.on("click", () => { ouvrirFiche(p); this.signaler(p); });
-      if (!TACTILE) mk.bindTooltip(fr(nomAffiche(p)), { direction: "top", offset: [0, -6], opacity: 1 });
+      // Toujours un élément, jamais une chaîne : Leaflet lirait un nom d'entreprise comme du HTML.
+      if (!TACTILE) mk.bindTooltip(() => h("span", null, nomAffiche(p)), { direction: "top", offset: [0, -6], opacity: 1 });
       this.points.set(p.id, mk);
     }
   },
@@ -7492,7 +7494,7 @@ const carte = {
       const coul = this.palette[i % this.palette.length];
       const poly = L.polygon(enveloppe(pts), { renderer: this.svg, color: coul, weight: 2, fillColor: coul, fillOpacity: .08, interactive: false });
       g.addLayer(poly);
-      g.addLayer(L.tooltip({ permanent: true, direction: "center", className: "" }).setLatLng(poly.getBounds().getCenter()).setContent(fr(gr.nom)));
+      g.addLayer(L.tooltip({ permanent: true, direction: "center", className: "" }).setLatLng(poly.getBounds().getCenter()).setContent(h("span", null, gr.nom)));
     });
     this.secteursCouche = g.addTo(this.map);
     g.eachLayer((c) => { if (c._path) chemins.push(c._path); });
